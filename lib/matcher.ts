@@ -11,12 +11,6 @@ const SELECT_COLS =
  *
  * 상위 N 개 자르기는 호출자(API 라우트)가 책임진다 -
  * 그래야 "총 매칭 개수" 와 "UI에 보여줄 개수" 를 분리할 수 있다.
- *
- * 성능 주의:
- *  - product_name / functionality / functionality_details 는 pg_trgm GIN 인덱스가 붙어
- *    있지만 한국어 1글자 패턴(예: '%눈%')은 트라이그램 선택도가 낮아 seq scan 이 된다.
- *    -> ILIKE 대상 키워드는 length >= 2 로 제한.
- *  - functional_ingredients 배열 && 는 GIN 인덱스로 커버되므로 모든 키워드 허용.
  */
 export async function searchProducts(
   keywords: string[]

@@ -21,7 +21,7 @@ export async function POST(req: NextRequest) {
     const keywords = await extractKeywords(concept);
     const all = await searchProducts(keywords);
 
-    // 성분 빈도 분석은 상위 100개 기준 (노이즈 줄이기 위해 너무 낮은 점수는 제외)
+    // 성분 빈도 분석은 상위 100개 기준 (노이즈 줄이기)
     const forAnalysis = all.slice(0, 100);
     const ingredients = analyzeIngredients(forAnalysis, 15);
 
@@ -29,7 +29,8 @@ export async function POST(req: NextRequest) {
       concept,
       keywords,
       forAnalysis.slice(0, 15),
-      ingredients
+      ingredients,
+      all.length
     );
 
     return NextResponse.json({
