@@ -6,6 +6,9 @@ import { curate } from "@/lib/curator";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+// Vercel 서버리스 함수 실행 시간 상한 (초).
+// Hobby 플랜에선 60초까지 허용.
+export const maxDuration = 60;
 
 export async function POST(req: NextRequest) {
   try {
@@ -21,7 +24,6 @@ export async function POST(req: NextRequest) {
     const keywords = await extractKeywords(concept);
     const all = await searchProducts(keywords);
 
-    // 성분 빈도 분석은 상위 100개 기준 (노이즈 줄이기)
     const forAnalysis = all.slice(0, 100);
     const ingredients = analyzeIngredients(forAnalysis, 15);
 
