@@ -7,8 +7,10 @@ const SELECT_COLS =
 
 /**
  * 키워드 목록으로 health_foods 테이블을 조회하고
- * functionality / functionality_details / product_name / functional_ingredients
- * 에서 키워드 히트 수를 세서 점수를 매긴다.
+ * 점수순으로 정렬된 모든 매칭 제품을 반환한다.
+ *
+ * 상위 N 개 자르기는 호출자(API 라우트)가 책임진다 -
+ * 그래야 "총 매칭 개수" 와 "UI에 보여줄 개수" 를 분리할 수 있다.
  *
  * 성능 주의:
  *  - product_name / functionality / functionality_details 는 pg_trgm GIN 인덱스가 붙어
@@ -17,15 +19,14 @@ const SELECT_COLS =
  *  - functional_ingredients 배열 && 는 GIN 인덱스로 커버되므로 모든 키워드 허용.
  */
 export async function searchProducts(
-  keywords: string[],
-  limit = 60
+  keywords: string[]
 ): Promise<ScoredProduct[]> {
   if (keywords.length === 0) return [];
 
   const ilikeKeywords = keywords
     .map((s) => s.trim())
     .filter((s) => s.length >= 2)
-    .slice(0, 6); // OR 절 폭주 방지
+    .slice(0, 6);
 
   const combined = new Map<number, HealthFood>();
 
@@ -42,7 +43,7 @@ export async function searchProducts(
       .from("health_foods")
       .select(SELECT_COLS)
       .or(orClauses.join(","))
-      .limit(150);
+      .limit(500);
     if (error) {
       console.error("[matcher] supabase error (text):", error);
     } else if (data) {
@@ -55,7 +56,7 @@ export async function searchProducts(
     .from("health_foods")
     .select(SELECT_COLS)
     .overlaps("functional_ingredients", keywords)
-    .limit(150);
+    .limit(500);
   if (aerr) {
     console.error("[matcher] supabase error (array):", aerr);
   } else if (arr) {
@@ -69,7 +70,7 @@ export async function searchProducts(
   }
 
   scored.sort((a, b) => b.score - a.score);
-  return scored.slice(0, limit);
+  return scored;
 }
 
 function scoreProduct(

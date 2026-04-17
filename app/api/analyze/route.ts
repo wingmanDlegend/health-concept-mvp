@@ -19,18 +19,27 @@ export async function POST(req: NextRequest) {
     }
 
     const keywords = await extractKeywords(concept);
-    const products = await searchProducts(keywords, 80);
-    const ingredients = analyzeIngredients(products, 15);
-    const curation = await curate(concept, keywords, products, ingredients);
+    const all = await searchProducts(keywords);
+
+    // 성분 빈도 분석은 상위 100개 기준 (노이즈 줄이기 위해 너무 낮은 점수는 제외)
+    const forAnalysis = all.slice(0, 100);
+    const ingredients = analyzeIngredients(forAnalysis, 15);
+
+    const curation = await curate(
+      concept,
+      keywords,
+      forAnalysis.slice(0, 15),
+      ingredients
+    );
 
     return NextResponse.json({
       concept,
       keywords,
-      products: products.slice(0, 10),
+      products: all.slice(0, 10),
       ingredients,
       curation,
       meta: {
-        totalMatched: products.length,
+        totalMatched: all.length,
         usedLLM: Boolean(process.env.ANTHROPIC_API_KEY),
       },
     });
