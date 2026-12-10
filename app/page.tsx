@@ -57,8 +57,15 @@ export default function Page() {
         body: JSON.stringify({ concept: text }),
       });
       if (!res.ok) {
-        const msg = await res.text();
-        throw new Error(msg || `HTTP ${res.status}`);
+        // 서버는 { error, code } 형태의 JSON 을 돌려준다. 원문 JSON 을 그대로 노출하지 않는다.
+        let msg = `요청에 실패했습니다. (HTTP ${res.status})`;
+        try {
+          const body = await res.json();
+          if (body?.error) msg = String(body.error);
+        } catch {
+          /* JSON 이 아니면 기본 메시지 사용 */
+        }
+        throw new Error(msg);
       }
       const data = (await res.json()) as AnalyzeResponse;
       setResult(data);
@@ -119,9 +126,17 @@ export default function Page() {
             >
               {loading ? "분석 중…" : "분석하기"}
             </button>
-            {error && <span className="text-sm text-red-600">{error}</span>}
           </div>
         </form>
+
+        {error && (
+          <div
+            role="alert"
+            className="mt-6 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
+          >
+            {error}
+          </div>
+        )}
 
         {result && <ResultView data={result} />}
 
@@ -165,7 +180,7 @@ function ResultView({ data }: { data: AnalyzeResponse }) {
           1. 컨셉에 맞는 기존 건기식 제안
         </h2>
         <p className="mt-1 text-sm text-slate-500">
-          DB 에서 매칭 점수가 높은 상위 {data.products.length}개 제품입니다.
+          DB에서 매칭 점수가 높은 상위 {data.products.length}개 제품입니다.
         </p>
         <ul className="mt-4 divide-y divide-slate-100">
           {data.products.map((p) => (
@@ -229,7 +244,7 @@ function ResultView({ data }: { data: AnalyzeResponse }) {
                     <span className="font-medium text-slate-900">
                       {s.ingredient}
                     </span>
-                    {typeof s.frequency === "number" && (
+                    {typeof s.frequency === "number" && s.frequency > 0 && (
                       <span className="text-xs text-slate-500">
                         {(s.frequency * 100).toFixed(0)}%
                       </span>
@@ -251,6 +266,7 @@ function ResultView({ data }: { data: AnalyzeResponse }) {
             </ul>
           </div>
 
+          {data.ingredients.length > 0 && (
           <div>
             <h3 className="text-sm font-semibold text-slate-800">
               데이터 기반 빈도 Top {data.ingredients.length}
@@ -269,6 +285,7 @@ function ResultView({ data }: { data: AnalyzeResponse }) {
               ))}
             </ul>
           </div>
+          )}
         </div>
       </section>
     </div>

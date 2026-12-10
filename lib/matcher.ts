@@ -2,6 +2,19 @@ import { supabase, type HealthFood } from "./supabase";
 
 export type ScoredProduct = HealthFood & { score: number; matched: string[] };
 
+/**
+ * DB 조회 자체가 실패했을 때 던지는 에러.
+ * 빈 결과(= 0건 매칭)와 구분하기 위해 별도 타입으로 둔다.
+ * 이전에는 에러를 로그만 남기고 빈 배열을 돌려줘서,
+ * DB가 꺼져 있어도 "0건 → 블루오션" 같은 잘못된 결론이 나갔다.
+ */
+export class DatabaseUnavailableError extends Error {
+  constructor(public readonly causeDetail?: unknown) {
+    super("건기식 DB에 연결하지 못했습니다.");
+    this.name = "DatabaseUnavailableError";
+  }
+}
+
 const SELECT_COLS =
   "id,product_name,manufacturer,registered_at,functionality,functionality_details,functional_ingredients,ingredient_dosages,detail_url";
 
@@ -40,7 +53,9 @@ export async function searchProducts(
       .limit(500);
     if (error) {
       console.error("[matcher] supabase error (text):", error);
-    } else if (data) {
+      throw new DatabaseUnavailableError(error);
+    }
+    if (data) {
       for (const row of data) combined.set(row.id, row as HealthFood);
     }
   }
@@ -53,7 +68,9 @@ export async function searchProducts(
     .limit(500);
   if (aerr) {
     console.error("[matcher] supabase error (array):", aerr);
-  } else if (arr) {
+    throw new DatabaseUnavailableError(aerr);
+  }
+  if (arr) {
     for (const row of arr) combined.set(row.id, row as HealthFood);
   }
 
