@@ -3,13 +3,46 @@
 @tailwind utilities;
 
 :root {
-  --background: #f8fafc;
-  --foreground: #0f172a;
+  --paper: #f1f4f1;
+  --ink: #17211d;
+  --pill: #1e5c4a;
+  --capsule: #e9a93a;
+  --rule: #c8d1cb;
+  --muted: #5d6a64;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
 }
 
 body {
-  color: var(--foreground);
-  background: var(--background);
-  font-family: -apple-system, BlinkMacSystemFont, "Pretendard", "Apple SD Gothic Neo",
-    "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+  font-family: "Apple SD Gothic Neo", "Pretendard Variable", Pretendard,
+    "Malgun Gothic", "Noto Sans KR", system-ui, sans-serif;
+  font-feature-settings: "tnum" 0;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+::selection {
+  background: #cfe3da;
+}
+
+:focus-visible {
+  outline: 2px solid var(--pill);
+  outline-offset: 2px;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }
