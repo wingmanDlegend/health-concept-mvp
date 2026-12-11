@@ -10,6 +10,15 @@ const monthRange = (ms: string[]) => {
   if (ms.length === 1) return `${y1}년 ${m1}월`;
   return y1 === y2 ? `${y1}년 ${m1}~${m2}월` : `${y1}년 ${m1}월~${y2}년 ${m2}월`;
 };
+const krDateTime = (iso: string) => {
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat("ko-KR", {
+      timeZone: "Asia/Seoul", year: "numeric", month: "numeric", day: "numeric",
+      hour: "2-digit", minute: "2-digit", hour12: false,
+    }).formatToParts(new Date(iso)).map((x) => [x.type, x.value])
+  );
+  return `${p.year}년 ${p.month}월 ${p.day}일 ${p.hour}:${p.minute}`;
+};
 const krDate = (d: string) => {
   const [y, m, day] = d.slice(0, 10).split("-").map(Number);
   return `${y}년 ${m}월 ${day}일`;
@@ -119,7 +128,7 @@ export default function TrendBoard({ trends }: { trends: Trends | null }) {
       </div>
 
       <p className="mt-10 max-w-prose text-xs leading-relaxed text-muted">
-        자료 기준: {t.collectedAt ? `${krDate(t.collectedAt)} 수집, ` : ""}가장 최근
+        자료 기준: {t.collectedAt ? `${krDateTime(t.collectedAt)} 수집분까지, ` : ""}가장 최근
         신고일 {krDate(t.dataThrough)}.
         {incomplete.length > 0 &&
           ` ${monthRange(incomplete)} 신고분은 아직 다 들어오지 않아 비교에서 뺐어요.`}{" "}

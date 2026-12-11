@@ -1,10 +1,11 @@
+import { unstable_cache } from "next/cache";
 import { supabase } from "./supabase";
 
 /**
  * 메인 화면용 시장 동향 집계.
  *
  * DB 를 바꾸지 않고(읽기만) health_foods 를 직접 읽어 서버에서 집계한다.
- * 페이지는 ISR 로 캐시되므로 이 집계는 사용자 요청마다 돌지 않는다.
+ * 페이지는 요청마다 데이터 버전만 확인하고, 집계 결과는 버전별로 캐시한다.
  *
  * 기준:
  * - "완결된 달"만 쓴다. 수집 시점 직후의 달은 신고분이 일부만 들어와 있어
@@ -61,55 +62,92 @@ const PAGE = 1000;
 const SELECT =
   "id,product_name,manufacturer,registered_at,functionality,functional_ingredients,ingredient_dosages";
 
-export async function getTrends(): Promise<Trends | null> {
+export type DataVersion = {
+  total: number; // health_foods 전체 행 수
+  collectedAt: string | null; // 마지막 수집 시각
+  dataThrough: string; // 가장 최근 신고일
+};
+
+/**
+ * DB 의 "현재 버전"을 가볍게 읽는다 (쿼리 3개, 수십 ms).
+ * 메인 페이지는 요청마다 이것만 확인하고, 버전이 바뀌었을 때만 무거운 집계를 다시 한다.
+ */
+export async function getDataVersion(): Promise<DataVersion | null> {
   try {
-    const { data: top, error: e1 } = await supabase
-      .from("health_foods")
-      .select("registered_at")
-      .not("registered_at", "is", null)
-      .order("registered_at", { ascending: false })
-      .limit(1);
-    if (e1 || !top?.[0]?.registered_at) throw e1 ?? new Error("no data");
-    const dataThrough: string = top[0].registered_at;
-
-    const { data: col } = await supabase
-      .from("health_foods")
-      .select("collected_at")
-      .order("collected_at", { ascending: false, nullsFirst: false })
-      .limit(1);
-    const collectedAt: string | null = col?.[0]?.collected_at ?? null;
-
-    // 최근 20개월치만 읽는다 (최근 3 + 비교 12 + 미완결 여유분)
-    const from = addMonths(monthStart(dataThrough), -20);
-    const { count, error: e2 } = await supabase
-      .from("health_foods")
-      .select("id", { count: "exact", head: true })
-      .gte("registered_at", from);
-    if (e2 || count == null) throw e2 ?? new Error("count failed");
-
-    const pages = Math.ceil(count / PAGE);
-    const chunks = await Promise.all(
-      Array.from({ length: pages }, (_, i) =>
-        supabase
-          .from("health_foods")
-          .select(SELECT)
-          .gte("registered_at", from)
-          .order("id", { ascending: true })
-          .range(i * PAGE, i * PAGE + PAGE - 1)
-      )
-    );
-    const rows: Row[] = [];
-    for (const c of chunks) {
-      if (c.error) throw c.error;
-      rows.push(...((c.data ?? []) as Row[]));
-    }
-    const domestic = rows.filter((r) => !isExportOnly(r.product_name));
-
-    return aggregate(domestic, dataThrough, collectedAt);
+    const [cnt, col, top] = await Promise.all([
+      supabase.from("health_foods").select("id", { count: "exact", head: true }),
+      supabase
+        .from("health_foods")
+        .select("collected_at")
+        .order("collected_at", { ascending: false, nullsFirst: false })
+        .limit(1),
+      supabase
+        .from("health_foods")
+        .select("registered_at")
+        .not("registered_at", "is", null)
+        .order("registered_at", { ascending: false })
+        .limit(1),
+    ]);
+    if (cnt.error) throw cnt.error;
+    if (top.error || !top.data?.[0]?.registered_at) throw top.error ?? new Error("no data");
+    return {
+      total: cnt.count ?? 0,
+      collectedAt: col.data?.[0]?.collected_at ?? null,
+      dataThrough: top.data[0].registered_at,
+    };
   } catch (err) {
+    console.error("[trends] version check failed:", err);
+    return null;
+  }
+}
+
+/**
+ * 동향 집계. 결과는 데이터 버전(행 수 + 마지막 수집 시각 + 최근 신고일)을 키로 캐시한다.
+ * 수집기가 새 제품을 넣으면 버전이 바뀌므로, 다음 방문 때 바로 새로 집계된다.
+ */
+export async function getTrends(v: DataVersion): Promise<Trends | null> {
+  try {
+    const cached = unstable_cache(
+      () => computeTrends(v),
+      ["trends-v2", String(v.total), v.collectedAt ?? "-", v.dataThrough],
+      { revalidate: 86400 }
+    );
+    return await cached();
+  } catch (err) {
+    // 실패는 캐시되지 않는다 (computeTrends 가 throw 하므로)
     console.error("[trends] failed:", err);
     return null;
   }
+}
+
+async function computeTrends(v: DataVersion): Promise<Trends> {
+  // 최근 20개월치만 읽는다 (최근 3 + 비교 12 + 미완결 여유분)
+  const from = addMonths(monthStart(v.dataThrough), -20);
+  const { count, error: e2 } = await supabase
+    .from("health_foods")
+    .select("id", { count: "exact", head: true })
+    .gte("registered_at", from);
+  if (e2 || count == null) throw e2 ?? new Error("count failed");
+
+  const pages = Math.ceil(count / PAGE);
+  const chunks = await Promise.all(
+    Array.from({ length: pages }, (_, i) =>
+      supabase
+        .from("health_foods")
+        .select(SELECT)
+        .gte("registered_at", from)
+        .order("id", { ascending: true })
+        .range(i * PAGE, i * PAGE + PAGE - 1)
+    )
+  );
+  const rows: Row[] = [];
+  for (const c of chunks) {
+    if (c.error) throw c.error;
+    rows.push(...((c.data ?? []) as Row[]));
+  }
+  const domestic = rows.filter((r) => !isExportOnly(r.product_name));
+
+  return aggregate(domestic, v.dataThrough, v.collectedAt);
 }
 
 function aggregate(

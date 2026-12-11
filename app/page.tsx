@@ -1,12 +1,15 @@
 import Analyzer from "@/components/Analyzer";
 import TrendBoard from "@/components/TrendBoard";
-import { getTrends } from "@/lib/trends";
+import { getDataVersion, getTrends } from "@/lib/trends";
 
-// 동향 집계는 한 시간마다 새로 만든다. 수집기가 DB 를 갱신하면 늦어도 한 시간 뒤 반영된다.
-export const revalidate = 3600;
+// 페이지는 열릴 때마다 새로 그린다. 무거운 동향 집계는 데이터가 바뀌었을 때만 다시 한다 (lib/trends.ts).
+export const dynamic = "force-dynamic";
+
+const fmt = (n: number) => n.toLocaleString("ko-KR");
 
 export default async function Page() {
-  const trends = await getTrends();
+  const version = await getDataVersion();
+  const trends = version ? await getTrends(version) : null;
 
   return (
     <div className="min-h-screen">
@@ -16,7 +19,9 @@ export default async function Page() {
             건기식 컨셉 분석기
           </span>
           <span className="hidden text-xs text-muted sm:inline">
-            식약처 건강기능식품 DB 약 44,000건 기준
+            {version
+              ? `식약처 건강기능식품 DB ${fmt(version.total)}건 기준`
+              : "식약처 건강기능식품 DB 기준"}
           </span>
         </div>
       </header>
