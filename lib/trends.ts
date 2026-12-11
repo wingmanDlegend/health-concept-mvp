@@ -1,0 +1,356 @@
+import { supabase } from "./supabase";
+
+/**
+ * 메인 화면용 시장 동향 집계.
+ *
+ * DB 를 바꾸지 않고(읽기만) health_foods 를 직접 읽어 서버에서 집계한다.
+ * 페이지는 ISR 로 캐시되므로 이 집계는 사용자 요청마다 돌지 않는다.
+ *
+ * 기준:
+ * - "완결된 달"만 쓴다. 수집 시점 직후의 달은 신고분이 일부만 들어와 있어
+ *   그대로 쓰면 '최근 급감' 같은 착시가 생긴다.
+ * - 최근 3개월(완결 기준) vs 그 직전 12개월을 비교한다.
+ * - 원료는 표준화된 기능·지표성분명(ingredient_dosages[].ingredient)을 쓴다.
+ *   원재료명(functional_ingredients)은 같은 원료가 수십 가지로 표기돼 집계에 부적합하다.
+ * - 전량수출용 제품은 국내 시장 동향에서 제외한다.
+ */
+
+type Row = {
+  id: number;
+  product_name: string | null;
+  manufacturer: string | null;
+  registered_at: string | null;
+  functionality: string | null;
+  functional_ingredients: string[] | null;
+  ingredient_dosages: Array<{ ingredient?: string }> | null;
+};
+
+export type MonthCount = { month: string; count: number; complete: boolean };
+export type ShareChange = {
+  name: string;
+  recentCount: number;
+  recentShare: number; // 0~1
+  baseShare: number; // 0~1
+  isNew: boolean;
+};
+export type RecentProduct = {
+  id: number;
+  name: string;
+  manufacturer: string;
+  date: string;
+  tags: string[];
+};
+export type MakerCount = { name: string; count: number };
+
+export type Trends = {
+  dataThrough: string; // DB 상 가장 최근 신고일
+  collectedAt: string | null; // 마지막 수집 시각
+  recentLabel: string; // 예: "2026년 1~3월"
+  recentTotal: number;
+  baseMonthlyAvg: number;
+  recentMonthlyAvg: number;
+  months: MonthCount[];
+  risingNutrients: ShareChange[];
+  topNutrients: ShareChange[];
+  functions: ShareChange[];
+  makers: MakerCount[];
+  latest: RecentProduct[];
+};
+
+const PAGE = 1000;
+const SELECT =
+  "id,product_name,manufacturer,registered_at,functionality,functional_ingredients,ingredient_dosages";
+
+export async function getTrends(): Promise<Trends | null> {
+  try {
+    const { data: top, error: e1 } = await supabase
+      .from("health_foods")
+      .select("registered_at")
+      .not("registered_at", "is", null)
+      .order("registered_at", { ascending: false })
+      .limit(1);
+    if (e1 || !top?.[0]?.registered_at) throw e1 ?? new Error("no data");
+    const dataThrough: string = top[0].registered_at;
+
+    const { data: col } = await supabase
+      .from("health_foods")
+      .select("collected_at")
+      .order("collected_at", { ascending: false, nullsFirst: false })
+      .limit(1);
+    const collectedAt: string | null = col?.[0]?.collected_at ?? null;
+
+    // 최근 20개월치만 읽는다 (최근 3 + 비교 12 + 미완결 여유분)
+    const from = addMonths(monthStart(dataThrough), -20);
+    const { count, error: e2 } = await supabase
+      .from("health_foods")
+      .select("id", { count: "exact", head: true })
+      .gte("registered_at", from);
+    if (e2 || count == null) throw e2 ?? new Error("count failed");
+
+    const pages = Math.ceil(count / PAGE);
+    const chunks = await Promise.all(
+      Array.from({ length: pages }, (_, i) =>
+        supabase
+          .from("health_foods")
+          .select(SELECT)
+          .gte("registered_at", from)
+          .order("id", { ascending: true })
+          .range(i * PAGE, i * PAGE + PAGE - 1)
+      )
+    );
+    const rows: Row[] = [];
+    for (const c of chunks) {
+      if (c.error) throw c.error;
+      rows.push(...((c.data ?? []) as Row[]));
+    }
+    const domestic = rows.filter((r) => !isExportOnly(r.product_name));
+
+    return aggregate(domestic, dataThrough, collectedAt);
+  } catch (err) {
+    console.error("[trends] failed:", err);
+    return null;
+  }
+}
+
+function aggregate(
+  rows: Row[],
+  dataThrough: string,
+  collectedAt: string | null
+): Trends {
+  // 1) 월별 건수 + 완결된 달 판정
+  const byMonth = new Map<string, Row[]>();
+  for (const r of rows) {
+    if (!r.registered_at) continue;
+    const m = r.registered_at.slice(0, 7);
+    if (!byMonth.has(m)) byMonth.set(m, []);
+    byMonth.get(m)!.push(r);
+  }
+  const monthKeys = [...byMonth.keys()].sort();
+  const counts = monthKeys.map((m) => byMonth.get(m)!.length);
+  const median = [...counts].sort((a, b) => a - b)[Math.floor(counts.length / 2)] ?? 0;
+  // 끝에서부터, 중앙값의 60% 미만인 달은 '아직 덜 들어온 달'로 본다
+  let lastComplete = monthKeys.length - 1;
+  while (lastComplete > 0 && counts[lastComplete] < median * 0.6) lastComplete--;
+
+  const months: MonthCount[] = monthKeys.map((m, i) => ({
+    month: m,
+    count: counts[i],
+    complete: i <= lastComplete,
+  }));
+
+  const recentKeys = monthKeys.slice(Math.max(0, lastComplete - 2), lastComplete + 1);
+  const baseKeys = monthKeys.slice(
+    Math.max(0, lastComplete - 14),
+    Math.max(0, lastComplete - 2)
+  );
+  const recent = recentKeys.flatMap((m) => byMonth.get(m)!);
+  const base = baseKeys.flatMap((m) => byMonth.get(m)!);
+
+  // 2) 기능성분(표준명) 점유율 변화
+  const nutrientsOf = (r: Row) =>
+    new Set(
+      (r.ingredient_dosages ?? [])
+        .map((d) => normalizeNutrient(d?.ingredient ?? ""))
+        .filter(Boolean)
+    );
+  const recentWithN = recent.filter((r) => (r.ingredient_dosages ?? []).length > 0);
+  const baseWithN = base.filter((r) => (r.ingredient_dosages ?? []).length > 0);
+  const nutrientChanges = shareChanges(recentWithN, baseWithN, nutrientsOf);
+
+  const risingNutrients = nutrientChanges
+    .filter((c) => c.recentCount >= 12 && c.recentShare > c.baseShare)
+    .sort((a, b) => lift(b) - lift(a))
+    .slice(0, 8);
+  const topNutrients = [...nutrientChanges]
+    .filter((c) => !BASIC_NUTRIENTS.has(c.name))
+    .sort((a, b) => b.recentShare - a.recentShare)
+    .slice(0, 10);
+
+  // 3) 기능성 분류 점유율
+  const functionsOf = (r: Row) =>
+    new Set(
+      (r.functionality ?? "")
+        .split(",")
+        .map((f) => normalizeFunction(f))
+        .filter(Boolean)
+    );
+  const recentWithF = recent.filter((r) => r.functionality);
+  const baseWithF = base.filter((r) => r.functionality);
+  const functions = shareChanges(recentWithF, baseWithF, functionsOf)
+    .sort((a, b) => b.recentShare - a.recentShare)
+    .slice(0, 12);
+
+  // 4) 최근 3개월 활발한 제조사
+  const makerCount = new Map<string, number>();
+  for (const r of recent) {
+    const n = normalizeMaker(r.manufacturer);
+    if (n) makerCount.set(n, (makerCount.get(n) ?? 0) + 1);
+  }
+  const makers = [...makerCount.entries()]
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 8);
+
+  // 5) 가장 최근 신고 제품
+  const latest: RecentProduct[] = [...rows]
+    .filter((r) => r.registered_at && r.product_name)
+    .sort((a, b) =>
+      a.registered_at === b.registered_at
+        ? b.id - a.id
+        : (b.registered_at! > a.registered_at! ? 1 : -1)
+    )
+    .slice(0, 8)
+    .map((r) => {
+      const fn = [...functionsOf(r)];
+      const nu = [...nutrientsOf(r)];
+      return {
+        id: r.id,
+        name: r.product_name!,
+        manufacturer: normalizeMaker(r.manufacturer) || "-",
+        date: r.registered_at!,
+        tags: (fn.length ? fn : nu).slice(0, 3),
+      };
+    });
+
+  const baseMonthlyAvg = baseKeys.length ? Math.round(base.length / baseKeys.length) : 0;
+  const recentMonthlyAvg = recentKeys.length
+    ? Math.round(recent.length / recentKeys.length)
+    : 0;
+
+  return {
+    dataThrough,
+    collectedAt,
+    recentLabel: periodLabel(recentKeys),
+    recentTotal: recent.length,
+    baseMonthlyAvg,
+    recentMonthlyAvg,
+    months: months.slice(-15),
+    risingNutrients,
+    topNutrients,
+    functions,
+    makers,
+    latest,
+  };
+}
+
+function shareChanges(
+  recent: Row[],
+  base: Row[],
+  keysOf: (r: Row) => Set<string>
+): ShareChange[] {
+  const rc = new Map<string, number>();
+  const bc = new Map<string, number>();
+  for (const r of recent) for (const k of keysOf(r)) rc.set(k, (rc.get(k) ?? 0) + 1);
+  for (const r of base) for (const k of keysOf(r)) bc.set(k, (bc.get(k) ?? 0) + 1);
+  const rn = Math.max(recent.length, 1);
+  const bn = Math.max(base.length, 1);
+  return [...rc.entries()].map(([name, c]) => ({
+    name,
+    recentCount: c,
+    recentShare: c / rn,
+    baseShare: (bc.get(name) ?? 0) / bn,
+    isNew: !bc.has(name),
+  }));
+}
+
+const lift = (c: ShareChange) => c.recentShare / Math.max(c.baseShare, 0.002);
+
+/** 어느 종합비타민에나 들어가는 기본 영양소 — '많이 쓰는 원료'에서 빼야 특징이 보인다 */
+const BASIC_NUTRIENTS = new Set([
+  "아연", "비타민D", "비타민B6", "비타민B1", "나이아신", "비타민B2", "비타민E",
+  "비타민C", "판토텐산", "비오틴", "엽산", "마그네슘", "망간", "셀레늄",
+  "비타민B12", "비타민A", "비타민K", "칼슘", "크롬", "철", "구리", "몰리브덴",
+  "요오드", "베타카로틴",
+]);
+
+const NUTRIENT_ALIASES: Record<string, string> = {
+  셀렌: "셀레늄",
+  "EPA와DHA의합": "오메가3(EPA+DHA)",
+  "EPA및DHA의합": "오메가3(EPA+DHA)",
+  "진세노사이드Rg1,Rb1및Rg3의합": "홍삼(진세노사이드)",
+  "총(-)-Hydroxycitricacid": "가르시니아(HCA)",
+  코로솔산: "바나바잎(코로솔산)",
+  실리마린: "밀크씨슬(실리마린)",
+  플라보놀배당체: "은행잎(플라보놀 배당체)",
+  로르산: "쏘팔메토(로르산)",
+  로사빈: "홍경천(로사빈)",
+  카테킨: "녹차(카테킨)",
+  "프로바이오틱스수": "프로바이오틱스",
+  총지아잔틴: "지아잔틴",
+  엠에스엠: "MSM",
+};
+
+export function normalizeNutrient(raw: string): string {
+  let s = raw.trim();
+  if (!s) return "";
+  s = s.replace(/\((?:[A-Za-z][^)]*)\)$/, ""); // "타우린(Taurine)" → "타우린"
+  const compact = s.replace(/\s+/g, "");
+  if (NUTRIENT_ALIASES[compact]) return NUTRIENT_ALIASES[compact];
+  // 공백만 다른 표기 통일: "비타민 D" → "비타민D"
+  return compact;
+}
+
+const FUNCTION_ALIASES: Record<string, string> = {
+  기억력개선: "인지기능/기억력",
+  인지기능: "인지기능/기억력",
+  치아건강: "치아",
+  혈압조절: "혈압",
+  "관절/뼈": "뼈/관절",
+  관절: "뼈/관절",
+  뼈: "뼈/관절",
+  피부건강: "피부",
+  전립선건강: "전립선",
+  피로개선: "피로",
+  "월경전불편한상태": "월경 전 상태",
+  "월경전상태개선": "월경 전 상태",
+  "호르몬(갱년기건강)": "갱년기 여성",
+  갱년기여성: "갱년기 여성",
+  혈중중성지방: "혈중 중성지방",
+  운동수행능력: "운동 수행",
+  어린이키성장: "어린이 키성장",
+  "칼슘흡수촉진": "칼슘 흡수",
+};
+
+function normalizeFunction(raw: string): string {
+  const s = raw.trim();
+  if (!s) return "";
+  const compact = s.replace(/\s+/g, "");
+  return FUNCTION_ALIASES[compact] ?? s;
+}
+
+function normalizeMaker(raw: string | null): string {
+  if (!raw) return "";
+  // "콜마비앤에이치(주)세종3공장", "주식회사 성진바이오제1공장", "(주)한미양행 선유공장"
+  // → 공장 표기를 떼고 회사 단위로 묶는다.
+  let s = raw
+    .replace(/\(주\)|㈜|주식회사|\(유\)|유한회사/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  s = s.replace(/제?\s?\d+\s?공장$/, "").trim(); // 붙어 있는 "제1공장", "세종3공장"의 숫자 부분
+  const parts = s.split(" ");
+  if (parts.length > 1 && /공장$|[가-힣]+\d*$/.test(parts[parts.length - 1]) && /공장$/.test(raw)) {
+    parts.pop(); // 띄어 쓴 지명+공장: "선유공장", "세종"
+  }
+  return parts.join(" ").trim() || raw.trim();
+}
+
+function isExportOnly(name: string | null): boolean {
+  return !!name && /수출/.test(name);
+}
+
+function monthStart(date: string): string {
+  return `${date.slice(0, 7)}-01`;
+}
+
+function addMonths(ymd: string, n: number): string {
+  const [y, m] = ymd.split("-").map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + n, 1));
+  return d.toISOString().slice(0, 10);
+}
+
+function periodLabel(keys: string[]): string {
+  if (keys.length === 0) return "";
+  const [y1, m1] = keys[0].split("-").map(Number);
+  const [y2, m2] = keys[keys.length - 1].split("-").map(Number);
+  return y1 === y2 ? `${y1}년 ${m1}~${m2}월` : `${y1}년 ${m1}월~${y2}년 ${m2}월`;
+}

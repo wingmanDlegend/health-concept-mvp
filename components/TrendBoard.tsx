@@ -1,0 +1,234 @@
+import type { Trends, ShareChange } from "@/lib/trends";
+import AnalyzeButton from "./AnalyzeButton";
+
+const fmt = (n: number) => n.toLocaleString("ko-KR");
+const pct1 = (f: number) => `${(f * 100).toFixed(1)}%`;
+const shortMonth = (m: string) => `${m.slice(2, 4)}.${Number(m.slice(5, 7))}`;
+const krDate = (d: string) => {
+  const [y, m, day] = d.slice(0, 10).split("-").map(Number);
+  return `${y}년 ${m}월 ${day}일`;
+};
+
+export default function TrendBoard({ trends }: { trends: Trends | null }) {
+  if (!trends) {
+    return (
+      <section className="mt-24 border-t-2 border-ink pt-8">
+        <h2 className="text-2xl font-extrabold">요즘 건기식 신고 동향</h2>
+        <p className="mt-2 text-sm text-muted">
+          동향 데이터를 불러오지 못했어요. 잠시 후 새로고침해 주세요.
+        </p>
+      </section>
+    );
+  }
+
+  const t = trends;
+  const change =
+    t.baseMonthlyAvg > 0 ? (t.recentMonthlyAvg - t.baseMonthlyAvg) / t.baseMonthlyAvg : 0;
+  const incomplete = t.months.filter((m) => !m.complete).map((m) => m.month);
+
+  return (
+    <section aria-labelledby="trend-h" className="mt-24 border-t-2 border-ink pt-8 sm:mt-32">
+      <h2
+        id="trend-h"
+        className="text-[1.75rem] font-extrabold leading-tight tracking-[-0.02em] sm:text-[2.25rem]"
+      >
+        요즘 건기식 신고 동향
+      </h2>
+      <p className="num mt-3 max-w-prose text-[15px] leading-relaxed text-muted">
+        {t.recentLabel}에 신고된 건강기능식품 {fmt(t.recentTotal)}건을 그 전 1년과
+        비교했어요. 원료나 기능성 이름을 누르면 위에서 바로 분석해 드려요.
+      </p>
+
+      <MonthlyChart trends={t} change={change} />
+
+      <div className="mt-16 grid gap-x-14 gap-y-16 md:grid-cols-2">
+        <Block
+          title="요즘 뜨는 원료"
+          note="신고 제품 중 이 성분을 넣은 비율이 그 전 1년보다 크게 오른 순서"
+        >
+          <ol className="divide-y divide-rule">
+            {t.risingNutrients.map((c) => (
+              <li key={c.name} className="num flex items-baseline justify-between gap-3 py-2.5">
+                <AnalyzeButton query={c.name}>{c.name}</AnalyzeButton>
+                <span className="shrink-0 text-sm text-muted">
+                  {pct1(c.baseShare)} → <b className="text-ink">{pct1(c.recentShare)}</b>
+                </span>
+                <span className="w-16 shrink-0 text-right text-sm font-bold text-pill">
+                  {c.isNew ? "새로 등장" : `${(c.recentShare / Math.max(c.baseShare, 0.001)).toFixed(1)}배`}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </Block>
+
+        <Block
+          title="많이 찾는 기능성"
+          note="최근 3개월 신고 제품의 기능성 표시 비율, 괄호는 그 전 1년 대비 변화"
+        >
+          <ShareBars items={t.functions.slice(0, 8)} withDelta />
+        </Block>
+
+        <Block
+          title="많이 쓰는 원료"
+          note="종합비타민에 기본으로 들어가는 비타민·미네랄은 빼고 셌어요"
+        >
+          <ShareBars items={t.topNutrients.slice(0, 8)} />
+        </Block>
+
+        <Block
+          title="요즘 신고가 많은 제조사"
+          note="최근 3개월 신고 건수, 공장은 회사 단위로 합쳤어요"
+        >
+          <ol className="divide-y divide-rule">
+            {t.makers.map((m) => (
+              <li key={m.name} className="num flex items-baseline justify-between gap-3 py-2.5">
+                <span className="font-semibold">{m.name}</span>
+                <span className="text-sm text-muted">{fmt(m.count)}건</span>
+              </li>
+            ))}
+          </ol>
+        </Block>
+      </div>
+
+      <div className="mt-16">
+        <h3 className="text-xl font-extrabold">새로 신고된 제품</h3>
+        <p className="mt-1 text-sm text-muted">신고일이 가장 최근인 순서예요.</p>
+        <ul className="mt-4 border-t-2 border-ink">
+          {t.latest.map((p) => (
+            <li
+              key={p.id}
+              className="num grid gap-1 border-b border-rule py-3.5 sm:grid-cols-[6.5rem_minmax(0,1fr)_minmax(0,14rem)] sm:items-baseline sm:gap-5"
+            >
+              <span className="text-sm text-muted">{p.date.slice(2).replace(/-/g, ".")}</span>
+              <span>
+                <span className="font-bold">{p.name}</span>
+                {p.tags.length > 0 && (
+                  <span className="ml-2 text-sm text-muted">{p.tags.join(", ")}</span>
+                )}
+              </span>
+              <span className="text-sm text-muted sm:text-right">{p.manufacturer}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      <p className="mt-10 max-w-prose text-xs leading-relaxed text-muted">
+        자료 기준: {t.collectedAt ? `${krDate(t.collectedAt)} 수집, ` : ""}가장 최근
+        신고일 {krDate(t.dataThrough)}.
+        {incomplete.length > 0 &&
+          ` ${incomplete.map(shortMonth).join(", ")} 신고분은 아직 다 들어오지 않아 비교에서 뺐어요.`}{" "}
+        전량수출용 제품은 제외했고, 원료는 표시된 기능·지표성분 기준이에요. 신고는 출시
+        계획을 뜻할 뿐 실제 판매 여부와는 다를 수 있어요.
+      </p>
+    </section>
+  );
+}
+
+function MonthlyChart({ trends, change }: { trends: Trends; change: number }) {
+  const max = Math.max(...trends.months.map((m) => m.count), 1);
+  const up = change >= 0;
+  return (
+    <figure className="mt-10">
+      <figcaption className="num text-lg font-bold leading-snug sm:text-xl">
+        최근 3개월 월평균 {fmt(trends.recentMonthlyAvg)}건 신고, 그 전 1년(월{" "}
+        {fmt(trends.baseMonthlyAvg)}건)보다 {Math.abs(Math.round(change * 100))}%{" "}
+        {up ? "많아요" : "적어요"}
+      </figcaption>
+      <div
+        className="mt-6 flex h-40 items-end gap-1 sm:h-48 sm:gap-2"
+        role="img"
+        aria-label={trends.months
+          .map((m) => `${shortMonth(m.month)} ${m.count}건${m.complete ? "" : "(집계 중)"}`)
+          .join(", ")}
+      >
+        {trends.months.map((m, i) => {
+          const recent = m.complete && i >= lastCompleteIndex(trends) - 2;
+          return (
+            <div key={m.month} className="flex h-full flex-1 flex-col justify-end">
+              <span className="num mb-1 hidden text-center text-[11px] text-muted sm:block">
+                {m.count}
+              </span>
+              <div
+                className={
+                  !m.complete
+                    ? "border border-dashed border-muted bg-transparent"
+                    : recent
+                      ? "bg-pill"
+                      : "bg-[#b9cbc3]"
+                }
+                style={{ height: `${Math.max((m.count / max) * 100, 2)}%` }}
+              />
+            </div>
+          );
+        })}
+      </div>
+      <div className="mt-1.5 flex gap-1 sm:gap-2">
+        {trends.months.map((m) => (
+          <span key={m.month} className="num flex-1 text-center text-[10px] text-muted sm:text-xs">
+            {shortMonth(m.month)}
+          </span>
+        ))}
+      </div>
+      <p className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted">
+        <span><i className="mr-1.5 inline-block h-2.5 w-2.5 bg-pill align-middle" />최근 3개월</span>
+        <span><i className="mr-1.5 inline-block h-2.5 w-2.5 bg-[#b9cbc3] align-middle" />그 전</span>
+        <span><i className="mr-1.5 inline-block h-2.5 w-2.5 border border-dashed border-muted align-middle" />집계 중</span>
+      </p>
+    </figure>
+  );
+}
+
+function lastCompleteIndex(t: Trends) {
+  let idx = -1;
+  t.months.forEach((m, i) => {
+    if (m.complete) idx = i;
+  });
+  return idx;
+}
+
+function Block({
+  title,
+  note,
+  children,
+}: {
+  title: string;
+  note: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div>
+      <h3 className="text-xl font-extrabold">{title}</h3>
+      <p className="mt-1 text-sm leading-relaxed text-muted">{note}</p>
+      <div className="mt-4 border-t-2 border-ink">{children}</div>
+    </div>
+  );
+}
+
+function ShareBars({ items, withDelta = false }: { items: ShareChange[]; withDelta?: boolean }) {
+  const max = Math.max(...items.map((i) => i.recentShare), 0.01);
+  return (
+    <ol className="divide-y divide-rule">
+      {items.map((c) => {
+        const delta = (c.recentShare - c.baseShare) * 100;
+        return (
+          <li key={c.name} className="num grid grid-cols-[minmax(0,9rem)_1fr_auto] items-center gap-3 py-2.5">
+            <AnalyzeButton query={c.name} className="truncate">
+              {c.name}
+            </AnalyzeButton>
+            <div className="h-2 bg-[#e3e9e5]">
+              <div className="h-full bg-pill" style={{ width: `${(c.recentShare / max) * 100}%` }} />
+            </div>
+            <span className="w-24 text-right text-sm">
+              <b>{pct1(c.recentShare)}</b>
+              {withDelta && (
+                <span className={delta >= 0 ? "text-pill" : "text-muted"}>
+                  {" "}({delta >= 0 ? "+" : ""}{delta.toFixed(1)})
+                </span>
+              )}
+            </span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
