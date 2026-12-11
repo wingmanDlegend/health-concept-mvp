@@ -1,5 +1,6 @@
 import { unstable_cache } from "next/cache";
 import { supabase } from "./supabase";
+import { parseDosages } from "../supabase/functions/mfds-collector/parse";
 
 /**
  * 메인 화면용 시장 동향 집계.
@@ -11,7 +12,9 @@ import { supabase } from "./supabase";
  * - "완결된 달"만 쓴다. 수집 시점 직후의 달은 신고분이 일부만 들어와 있어
  *   그대로 쓰면 '최근 급감' 같은 착시가 생긴다.
  * - 최근 3개월(완결 기준) vs 그 직전 12개월을 비교한다.
- * - 원료는 표준화된 기능·지표성분명(ingredient_dosages[].ingredient)을 쓴다.
+ * - 원료는 기준규격(quality_standards)의 기능·지표성분명을 쓴다. 저장된 ingredient_dosages 는
+ *   수집 시기마다 파서가 달라(예전 72%, 지금 92% 추출) 그대로 비교하면 착시가 생기므로,
+ *   집계할 때 모든 행을 같은 파서(parseDosages)로 다시 읽는다.
  *   원재료명(functional_ingredients)은 같은 원료가 수십 가지로 표기돼 집계에 부적합하다.
  * - 전량수출용 제품은 국내 시장 동향에서 제외한다.
  */
@@ -23,7 +26,8 @@ type Row = {
   registered_at: string | null;
   functionality: string | null;
   functional_ingredients: string[] | null;
-  ingredient_dosages: Array<{ ingredient?: string }> | null;
+  quality_standards: string | null;
+  nutrients?: Set<string>; // 집계 중 채움
 };
 
 export type MonthCount = { month: string; count: number; complete: boolean };
@@ -60,7 +64,7 @@ export type Trends = {
 
 const PAGE = 1000;
 const SELECT =
-  "id,product_name,manufacturer,registered_at,functionality,functional_ingredients,ingredient_dosages";
+  "id,product_name,manufacturer,registered_at,functionality,functional_ingredients,quality_standards";
 
 export type DataVersion = {
   total: number; // health_foods 전체 행 수
@@ -109,7 +113,7 @@ export async function getTrends(v: DataVersion): Promise<Trends | null> {
   try {
     const cached = unstable_cache(
       () => computeTrends(v),
-      ["trends-v2", String(v.total), v.collectedAt ?? "-", v.dataThrough],
+      ["trends-v3", String(v.total), v.collectedAt ?? "-", v.dataThrough],
       { revalidate: 86400 }
     );
     return await cached();
@@ -185,14 +189,16 @@ function aggregate(
   const base = baseKeys.flatMap((m) => byMonth.get(m)!);
 
   // 2) 기능성분(표준명) 점유율 변화
-  const nutrientsOf = (r: Row) =>
-    new Set(
-      (r.ingredient_dosages ?? [])
-        .map((d) => normalizeNutrient(d?.ingredient ?? ""))
+  for (const r of rows) {
+    r.nutrients = new Set(
+      parseDosages(r.quality_standards)
+        .map((d) => normalizeNutrient(d.ingredient))
         .filter(Boolean)
     );
-  const recentWithN = recent.filter((r) => (r.ingredient_dosages ?? []).length > 0);
-  const baseWithN = base.filter((r) => (r.ingredient_dosages ?? []).length > 0);
+  }
+  const nutrientsOf = (r: Row) => r.nutrients ?? new Set<string>();
+  const recentWithN = recent.filter((r) => nutrientsOf(r).size > 0);
+  const baseWithN = base.filter((r) => nutrientsOf(r).size > 0);
   const nutrientChanges = shareChanges(recentWithN, baseWithN, nutrientsOf);
 
   const risingNutrients = nutrientChanges
