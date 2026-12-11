@@ -22,7 +22,7 @@ export default async function Page() {
       </header>
 
       <main className="mx-auto max-w-5xl px-5 pb-24 sm:px-8">
-        <Analyzer />
+        <Analyzer trending={trends?.risingNutrients.slice(0, 4).map((c) => c.name) ?? []} />
         <TrendBoard trends={trends} />
       </main>
 

@@ -46,7 +46,7 @@ const pct = (f: number) => `${Math.round(f * 100)}%`;
 /** 다른 곳(메인 동향 보드 등)에서 이 이벤트를 보내면 해당 컨셉으로 바로 분석한다. */
 export const ANALYZE_EVENT = "analyze-concept";
 
-export default function Analyzer() {
+export default function Analyzer({ trending = [] }: { trending?: string[] }) {
   const [concept, setConcept] = useState("");
   const [loading, setLoading] = useState(false);
   const [elapsed, setElapsed] = useState(0);
@@ -169,6 +169,28 @@ export default function Analyzer() {
                   </li>
                 ))}
               </ul>
+              {trending.length > 0 && (
+                <>
+                  <span className="mt-4 block text-muted">요즘 뜨는 원료로 바로 분석</span>
+                  <ul className="mt-1.5 flex flex-wrap gap-2">
+                    {trending.map((t) => (
+                      <li key={t}>
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={() => {
+                            setConcept(t);
+                            submit(t);
+                          }}
+                          className="rounded-full border border-pill px-3 py-1 font-semibold text-pill hover:bg-pill hover:text-white disabled:opacity-50"
+                        >
+                          {t}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
             </div>
             <button
               type="submit"
