@@ -119,7 +119,7 @@ export default function Analyzer() {
 
   return (
     <>
-      <section ref={formRef} className="scroll-mt-6 pt-12 sm:pt-20">
+      <section ref={formRef} className="scroll-mt-6 pt-10 sm:pt-14">
         <h1 className="max-w-3xl text-[2rem] font-extrabold leading-[1.2] tracking-[-0.03em] sm:text-[3.25rem]">
           어떤 건기식을 만들고 싶으세요?
         </h1>
@@ -129,7 +129,7 @@ export default function Analyzer() {
         </p>
 
         <form
-          className="mt-10"
+          className="mt-8"
           onSubmit={(e) => {
             e.preventDefault();
             if (canSubmit) submit(concept.trim());

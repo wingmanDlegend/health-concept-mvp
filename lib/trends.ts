@@ -271,7 +271,7 @@ const NUTRIENT_ALIASES: Record<string, string> = {
   "총(-)-Hydroxycitricacid": "가르시니아(HCA)",
   코로솔산: "바나바잎(코로솔산)",
   실리마린: "밀크씨슬(실리마린)",
-  플라보놀배당체: "은행잎(플라보놀 배당체)",
+  플라보놀배당체: "은행잎(플라보놀)",
   로르산: "쏘팔메토(로르산)",
   로사빈: "홍경천(로사빈)",
   카테킨: "녹차(카테킨)",
@@ -283,6 +283,9 @@ const NUTRIENT_ALIASES: Record<string, string> = {
 export function normalizeNutrient(raw: string): string {
   let s = raw.trim();
   if (!s) return "";
+  // 기준규격 파싱 오류로 성상 문구 등이 섞여 들어온 값은 버린다.
+  // 예: "고유의향미가있고이미,이취가없는노란색의원형젤리2)비타민D", "의80~150%비타민B6"
+  if (s.length > 24 || /%|이취|향미|성상|\d\)|^의/.test(s)) return "";
   s = s.replace(/\((?:[A-Za-z][^)]*)\)$/, ""); // "타우린(Taurine)" → "타우린"
   const compact = s.replace(/\s+/g, "");
   if (NUTRIENT_ALIASES[compact]) return NUTRIENT_ALIASES[compact];

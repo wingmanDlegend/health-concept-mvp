@@ -4,6 +4,12 @@ import AnalyzeButton from "./AnalyzeButton";
 const fmt = (n: number) => n.toLocaleString("ko-KR");
 const pct1 = (f: number) => `${(f * 100).toFixed(1)}%`;
 const shortMonth = (m: string) => `${m.slice(2, 4)}.${Number(m.slice(5, 7))}`;
+const monthRange = (ms: string[]) => {
+  const [y1, m1] = ms[0].split("-").map(Number);
+  const [y2, m2] = ms[ms.length - 1].split("-").map(Number);
+  if (ms.length === 1) return `${y1}년 ${m1}월`;
+  return y1 === y2 ? `${y1}년 ${m1}~${m2}월` : `${y1}년 ${m1}월~${y2}년 ${m2}월`;
+};
 const krDate = (d: string) => {
   const [y, m, day] = d.slice(0, 10).split("-").map(Number);
   return `${y}년 ${m}월 ${day}일`;
@@ -27,7 +33,7 @@ export default function TrendBoard({ trends }: { trends: Trends | null }) {
   const incomplete = t.months.filter((m) => !m.complete).map((m) => m.month);
 
   return (
-    <section aria-labelledby="trend-h" className="mt-24 border-t-2 border-ink pt-8 sm:mt-32">
+    <section aria-labelledby="trend-h" className="mt-16 border-t-2 border-ink pt-8 sm:mt-20">
       <h2
         id="trend-h"
         className="text-[1.75rem] font-extrabold leading-tight tracking-[-0.02em] sm:text-[2.25rem]"
@@ -48,12 +54,12 @@ export default function TrendBoard({ trends }: { trends: Trends | null }) {
         >
           <ol className="divide-y divide-rule">
             {t.risingNutrients.map((c) => (
-              <li key={c.name} className="num flex items-baseline justify-between gap-3 py-2.5">
-                <AnalyzeButton query={c.name}>{c.name}</AnalyzeButton>
-                <span className="shrink-0 text-sm text-muted">
+              <li key={c.name} className="num grid grid-cols-[minmax(0,1fr)_auto_4.5rem] items-baseline gap-3 py-2.5">
+                <AnalyzeButton query={c.name} className="truncate">{c.name}</AnalyzeButton>
+                <span className="text-right text-sm text-muted">
                   {pct1(c.baseShare)} → <b className="text-ink">{pct1(c.recentShare)}</b>
                 </span>
-                <span className="w-16 shrink-0 text-right text-sm font-bold text-pill">
+                <span className="text-right text-sm font-bold text-pill">
                   {c.isNew ? "새로 등장" : `${(c.recentShare / Math.max(c.baseShare, 0.001)).toFixed(1)}배`}
                 </span>
               </li>
@@ -116,7 +122,7 @@ export default function TrendBoard({ trends }: { trends: Trends | null }) {
         자료 기준: {t.collectedAt ? `${krDate(t.collectedAt)} 수집, ` : ""}가장 최근
         신고일 {krDate(t.dataThrough)}.
         {incomplete.length > 0 &&
-          ` ${incomplete.map(shortMonth).join(", ")} 신고분은 아직 다 들어오지 않아 비교에서 뺐어요.`}{" "}
+          ` ${monthRange(incomplete)} 신고분은 아직 다 들어오지 않아 비교에서 뺐어요.`}{" "}
         전량수출용 제품은 제외했고, 원료는 표시된 기능·지표성분 기준이에요. 신고는 출시
         계획을 뜻할 뿐 실제 판매 여부와는 다를 수 있어요.
       </p>
