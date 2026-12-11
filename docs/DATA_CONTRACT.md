@@ -1,8 +1,8 @@
-# health_foods 데이터 계약 (수집기 ↔ 건기식 컨셉 분석기)
+# health_foods 데이터 계약 (수집기 ↔ 건기식분(건강기능식품 분석 플랫폼))
 
 > **2026-12-11 업데이트:** 수집은 이제 Supabase Edge Function `mfds-collector`(이 레포 `supabase/functions/mfds-collector/`)가 맡는다. 예전 브라우저 예약 작업 "Mfds daily collector"는 그날 날짜 제품만 가져와서 6월 이후 거의 수집하지 못했고, 공개 키로 쓰던 방식이라 RLS 적용 후에는 쓰기가 막힌다. 아래 4절 참고.
 
-이 문서는 **MFDS 매일 수집기**(별도 대화에서 설계 중)와 **건기식 컨셉 분석기**(이 레포, health-concept-mvp.vercel.app)가 같은 테이블을 나눠 쓰기 위한 약속이다. 한쪽이 바꾸면 다른 쪽이 깨질 수 있는 부분만 적었다.
+이 문서는 **MFDS 매일 수집기**(별도 대화에서 설계 중)와 **건기식분(건강기능식품 분석 플랫폼, 구 건기식 컨셉 분석기)**(이 레포, health-concept-mvp.vercel.app)가 같은 테이블을 나눠 쓰기 위한 약속이다. 한쪽이 바꾸면 다른 쪽이 깨질 수 있는 부분만 적었다.
 
 ## 1. 역할 분담
 

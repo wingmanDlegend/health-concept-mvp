@@ -113,7 +113,7 @@ export async function getTrends(v: DataVersion): Promise<Trends | null> {
   try {
     const cached = unstable_cache(
       () => computeTrends(v),
-      ["trends-v3", String(v.total), v.collectedAt ?? "-", v.dataThrough],
+      ["trends-v4", String(v.total), v.collectedAt ?? "-", v.dataThrough],
       { revalidate: 86400 }
     );
     return await cached();
@@ -322,6 +322,10 @@ const NUTRIENT_ALIASES: Record<string, string> = {
   "프로바이오틱스수": "프로바이오틱스",
   총지아잔틴: "지아잔틴",
   엠에스엠: "MSM",
+  "Gly-Pro-Val-Gly-Pro-Ser": "콜라겐펩타이드",
+  크레아틴모노하이드레이트: "크레아틴",
+  크레아틴: "크레아틴",
+  조단백질: "단백질",
 };
 
 export function normalizeNutrient(raw: string): string {

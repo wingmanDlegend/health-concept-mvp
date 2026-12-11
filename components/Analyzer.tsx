@@ -1,20 +1,22 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+
+type Product = {
+  id: number;
+  product_name: string | null;
+  manufacturer: string | null;
+  registered_at: string | null;
+  functionality: string | null;
+  functional_ingredients: string[] | null;
+  score: number;
+  matched: string[];
+};
 
 type AnalyzeResponse = {
   concept: string;
   keywords: string[];
-  products: Array<{
-    id: number;
-    product_name: string | null;
-    manufacturer: string | null;
-    functionality: string | null;
-    functional_ingredients: string[] | null;
-    detail_url: string | null;
-    score: number;
-    matched: string[];
-  }>;
+  products: Product[];
   ingredients: Array<{
     ingredient: string;
     count: number;
@@ -38,6 +40,7 @@ type Curation = {
 };
 type CurationStatus = "idle" | "loading" | "done" | "error";
 
+const MAX_LEN = 200;
 const EXAMPLES = [
   "눈 건강을 챙기고 싶은 40대 직장인용 종합 영양제",
   "수험생을 위한 집중력 & 피로개선 기능성",
@@ -47,59 +50,65 @@ const EXAMPLES = [
 
 const fmt = (n: number) => n.toLocaleString("ko-KR");
 const pct = (f: number) => `${Math.round(f * 100)}%`;
+const shortDate = (d: string | null) => (d ? d.slice(2).replace(/-/g, ".") : "");
 
-/** 다른 곳(메인 동향 보드 등)에서 이 이벤트를 보내면 해당 컨셉으로 바로 분석한다. */
+/** 다른 곳(시장 동향 등)에서 이 이벤트를 보내면 해당 컨셉으로 바로 분석한다. */
 export const ANALYZE_EVENT = "analyze-concept";
 
-export default function Analyzer({ trending = [] }: { trending?: string[] }) {
-  const [concept, setConcept] = useState("");
+export default function Analyzer({
+  trending = [],
+  initialQuery = "",
+}: {
+  trending?: string[];
+  initialQuery?: string;
+}) {
+  const [concept, setConcept] = useState(initialQuery);
   const [loading, setLoading] = useState(false);
   const [elapsed, setElapsed] = useState(0);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ message: string; query: string } | null>(null);
   const [result, setResult] = useState<AnalyzeResponse | null>(null);
   const [curation, setCuration] = useState<Curation | null>(null);
   const [curationStatus, setCurationStatus] = useState<CurationStatus>("idle");
+  const [toast, setToast] = useState<string | null>(null);
   const requestIdRef = useRef(0);
-  const resultRef = useRef<HTMLDivElement>(null);
-  const formRef = useRef<HTMLElement>(null);
   const loadingRef = useRef(false);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const outputRef = useRef<HTMLDivElement>(null);
+  const startedRef = useRef(false);
 
   useEffect(() => {
     if (!loading) return;
     setElapsed(0);
     const started = Date.now();
-    const id = setInterval(
-      () => setElapsed(Math.floor((Date.now() - started) / 1000)),
-      1000
-    );
+    const id = setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 1000);
     return () => clearInterval(id);
   }, [loading]);
 
   useEffect(() => {
-    if (result) resultRef.current?.focus();
-  }, [result]);
+    if (!toast) return;
+    const id = setTimeout(() => setToast(null), 2400);
+    return () => clearTimeout(id);
+  }, [toast]);
 
-  useEffect(() => {
-    const onAnalyze = (e: Event) => {
-      const text = String((e as CustomEvent).detail ?? "").trim();
-      if (!text || loadingRef.current) return;
-      setConcept(text);
-      formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-      submit(text);
-    };
-    window.addEventListener(ANALYZE_EVENT, onAnalyze);
-    return () => window.removeEventListener(ANALYZE_EVENT, onAnalyze);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const scrollToOutput = () =>
+    requestAnimationFrame(() =>
+      outputRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+    );
 
-  async function submit(text: string) {
+  const submit = useCallback(async (raw: string) => {
+    const text = raw.trim().slice(0, MAX_LEN);
+    if (!text || loadingRef.current) return;
     const requestId = ++requestIdRef.current;
+    setConcept(text);
     setError(null);
     setResult(null);
     setCuration(null);
     setCurationStatus("idle");
     setLoading(true);
     loadingRef.current = true;
+    // 분석 내용을 주소에 남겨, 새로고침·공유해도 같은 분석을 다시 볼 수 있게 한다.
+    window.history.replaceState(null, "", `?q=${encodeURIComponent(text)}`);
+    scrollToOutput();
     try {
       const res = await fetch("/api/analyze", {
         method: "POST",
@@ -107,13 +116,12 @@ export default function Analyzer({ trending = [] }: { trending?: string[] }) {
         body: JSON.stringify({ concept: text }),
       });
       if (!res.ok) {
-        // 서버는 { error, code } 형태의 JSON 을 돌려준다. 원문 JSON 을 그대로 노출하지 않는다.
-        let msg = `요청에 실패했습니다. (HTTP ${res.status})`;
+        let msg = "분석하지 못했어요. 잠시 후 다시 시도해 주세요.";
         try {
           const body = await res.json();
           if (body?.error) msg = String(body.error);
         } catch {
-          /* JSON 이 아니면 기본 메시지 사용 */
+          /* 기본 메시지 사용 */
         }
         throw new Error(msg);
       }
@@ -124,16 +132,18 @@ export default function Analyzer({ trending = [] }: { trending?: string[] }) {
         setCuration(data.curation);
         setCurationStatus("done");
       } else if (data.curationInput) {
-        // 결과는 이미 화면에 띄우고, AI 요약은 뒤이어 받는다.
         void loadCuration(requestId, data);
       }
     } catch (e: any) {
-      setError(e?.message ?? "요청에 실패했습니다.");
+      if (requestId !== requestIdRef.current) return;
+      setError({ message: e?.message ?? "분석하지 못했어요.", query: text });
     } finally {
-      setLoading(false);
-      loadingRef.current = false;
+      if (requestId === requestIdRef.current) {
+        setLoading(false);
+        loadingRef.current = false;
+      }
     }
-  }
+  }, []);
 
   async function loadCuration(requestId: number, data: AnalyzeResponse) {
     setCurationStatus("loading");
@@ -160,177 +170,358 @@ export default function Analyzer({ trending = [] }: { trending?: string[] }) {
     }
   }
 
+  // 공유 링크(?q=)로 들어오면 바로 분석
+  useEffect(() => {
+    if (startedRef.current) return;
+    startedRef.current = true;
+    if (initialQuery.trim()) submit(initialQuery);
+  }, [initialQuery, submit]);
+
+  // 시장 동향의 원료·기능성 버튼
+  useEffect(() => {
+    const onAnalyze = (e: Event) => submit(String((e as CustomEvent).detail ?? ""));
+    window.addEventListener(ANALYZE_EVENT, onAnalyze);
+    return () => window.removeEventListener(ANALYZE_EVENT, onAnalyze);
+  }, [submit]);
+
+  function reset() {
+    requestIdRef.current++;
+    loadingRef.current = false;
+    setLoading(false);
+    setResult(null);
+    setError(null);
+    setCuration(null);
+    setCurationStatus("idle");
+    setConcept("");
+    window.history.replaceState(null, "", window.location.pathname);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    setTimeout(() => inputRef.current?.focus(), 300);
+  }
+
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setToast("분석 링크를 복사했어요");
+    } catch {
+      setToast("링크를 복사하지 못했어요. 주소창의 주소를 복사해 주세요");
+    }
+  }
+
+  const len = concept.length;
   const canSubmit = !loading && concept.trim().length > 0;
 
   return (
     <>
-      <section ref={formRef} className="scroll-mt-6 pt-10 sm:pt-14">
-        <h1 className="max-w-3xl text-[2rem] font-extrabold leading-[1.2] tracking-[-0.03em] sm:text-[3.25rem]">
-          어떤 건기식을 만들고 싶으세요?
+      <section id="analyze" aria-labelledby="hero-h" className="scroll-mt-20 pt-10 sm:pt-16">
+        <h1
+          id="hero-h"
+          className="max-w-3xl text-[1.875rem] font-extrabold leading-[1.22] tracking-[-0.03em] sm:text-[2.875rem]"
+        >
+          어떤 건강기능식품을 기획하고 계세요?
         </h1>
-        <p className="mt-4 max-w-prose text-[17px] leading-relaxed text-muted">
-          컨셉을 한두 문장으로 적어 주세요. 이미 신고된 비슷한 제품과, 그
-          제품들이 실제로 많이 쓰는 원료를 찾아 정리해 드려요.
+        <p className="mt-3 max-w-prose text-[16px] leading-relaxed text-muted sm:text-[17px]">
+          컨셉을 적으면 식약처에 신고된 비슷한 제품과, 그 제품들이 실제로 쓰는 원료·함량을
+          정리해 드려요.
         </p>
 
         <form
-          className="mt-8"
+          className="mt-7 rounded-xl border border-rule bg-white p-4 sm:p-5"
           onSubmit={(e) => {
             e.preventDefault();
-            if (canSubmit) submit(concept.trim());
+            if (canSubmit) submit(concept);
           }}
         >
-          <label htmlFor="concept" className="sr-only">
-            만들고 싶은 건기식 컨셉
+          <label htmlFor="concept" className="block text-[15px] font-bold">
+            제품 컨셉
           </label>
+          <p id="concept-help" className="mt-0.5 text-sm text-muted">
+            타깃, 기대하는 기능, 관심 있는 원료를 함께 적으면 결과가 더 정확해져요.
+          </p>
           <textarea
+            ref={inputRef}
             id="concept"
+            aria-describedby="concept-help"
             value={concept}
+            maxLength={MAX_LEN}
             onChange={(e) => setConcept(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && canSubmit) {
                 e.preventDefault();
-                submit(concept.trim());
+                submit(concept);
               }
             }}
             placeholder="예: 눈 건강을 챙기고 싶은 40대 직장인용 종합 영양제"
             rows={3}
-            className="block w-full resize-y rounded-md border-2 border-ink bg-white px-4 py-3.5 text-lg leading-relaxed text-ink outline-none placeholder:text-[#9aa6a0] focus:border-pill focus-visible:outline-none sm:text-xl"
+            className="mt-3 block w-full resize-y rounded-lg border border-[#b9c4be] bg-paper/40 px-3.5 py-3 text-[17px] leading-relaxed text-ink outline-none transition-colors placeholder:text-[#8f9b95] focus:border-pill focus:bg-white focus-visible:outline-none sm:text-lg"
           />
-
-          <div className="mt-4 flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
-            <div className="text-sm">
-              <span className="text-muted">예시로 채우기</span>
-              <ul className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1.5">
-                {EXAMPLES.map((ex) => (
-                  <li key={ex}>
-                    <button
-                      type="button"
-                      onClick={() => setConcept(ex)}
-                      className="text-left text-ink underline decoration-rule decoration-1 underline-offset-4 hover:decoration-pill"
-                    >
-                      {ex}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-              {trending.length > 0 && (
-                <>
-                  <span className="mt-4 block text-muted">요즘 뜨는 원료로 바로 분석</span>
-                  <ul className="mt-1.5 flex flex-wrap gap-2">
-                    {trending.map((t) => (
-                      <li key={t}>
-                        <button
-                          type="button"
-                          disabled={loading}
-                          onClick={() => {
-                            setConcept(t);
-                            submit(t);
-                          }}
-                          className="rounded-full border border-pill px-3 py-1 font-semibold text-pill hover:bg-pill hover:text-white disabled:opacity-50"
-                        >
-                          {t}
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </>
-              )}
-            </div>
+          <div className="mt-3 flex items-center justify-between gap-3">
+            <p className="num text-xs text-muted">
+              <span className={len >= MAX_LEN ? "font-bold text-[#a33a1d]" : ""}>{len}</span>/{MAX_LEN}
+              <span className="ml-3 hidden sm:inline">Ctrl·⌘ + Enter로 바로 분석</span>
+            </p>
             <button
               type="submit"
               disabled={!canSubmit}
-              className="num shrink-0 rounded-md bg-pill px-6 py-3 text-base font-bold text-white transition-colors hover:bg-[#174a3c] disabled:cursor-not-allowed disabled:bg-[#9db3aa]"
+              className="num inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-lg bg-pill px-5 text-[15px] font-bold text-white transition-colors hover:bg-[#174a3c] disabled:cursor-not-allowed disabled:border disabled:border-rule disabled:bg-transparent disabled:text-[#8f9b95]"
             >
-              {loading ? `분석 중 ${elapsed}초` : "분석하기"}
+              {loading ? (
+                <>
+                  <Spinner /> 분석 중 {elapsed}초
+                </>
+              ) : (
+                <>
+                  분석하기 <ArrowIcon />
+                </>
+              )}
             </button>
           </div>
         </form>
 
-        <div aria-live="polite">
-          {loading && (
-            <p className="mt-8 text-sm text-muted">
-              검색어를 뽑고 DB에서 비슷한 제품을 찾고 있어요. 결과가 먼저
-              뜨고, AI 요약은 뒤이어 채워져요.
-            </p>
-          )}
-          {error && (
-            <div
-              role="alert"
-              className="mt-8 border-l-4 border-[#b42318] bg-white px-4 py-3 text-[15px] text-[#7a1a12]"
-            >
-              {error}
-            </div>
+        <div className="mt-5 space-y-4">
+          <ChipRow label="예시 컨셉으로 채우기">
+            {EXAMPLES.map((ex) => (
+              <Chip key={ex} onClick={() => { setConcept(ex); inputRef.current?.focus(); }}>
+                {ex}
+              </Chip>
+            ))}
+          </ChipRow>
+          {trending.length > 0 && (
+            <ChipRow label="신고가 늘어난 원료로 바로 분석">
+              {trending.map((t) => (
+                <Chip key={t} tone="accent" disabled={loading} onClick={() => submit(t)}>
+                  {t}
+                </Chip>
+              ))}
+            </ChipRow>
           )}
         </div>
       </section>
 
-      {result && (
+      <div ref={outputRef} className="scroll-mt-20" aria-live="polite">
+        {loading && <ResultSkeleton concept={concept} elapsed={elapsed} />}
+
+        {error && !loading && (
+          <div role="alert" className="mt-12 rounded-xl border border-[#e8b4a6] bg-[#fdf3ef] p-5">
+            <p className="font-bold text-[#7a2e16]">분석하지 못했어요</p>
+            <p className="mt-1 text-[15px] text-[#7a2e16]">{error.message}</p>
+            <div className="mt-4 flex gap-2">
+              <button type="button" onClick={() => submit(error.query)} className={btnPrimary}>
+                다시 시도
+              </button>
+              <button type="button" onClick={reset} className={btnGhost}>
+                새로 분석
+              </button>
+            </div>
+          </div>
+        )}
+
+        {result && !loading && (
+          <ResultView
+            data={result}
+            curation={curation}
+            status={curationStatus}
+            onCopy={copyLink}
+            onReset={reset}
+          />
+        )}
+      </div>
+
+      {toast && (
         <div
-          ref={resultRef}
-          tabIndex={-1}
-          className="mt-16 outline-none sm:mt-20"
+          role="status"
+          className="fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-lg bg-ink px-4 py-2.5 text-sm font-semibold text-white"
         >
-          <ResultView data={result} curation={curation} status={curationStatus} />
+          {toast}
         </div>
       )}
     </>
   );
 }
 
+/* ───────────── 작은 부품 ───────────── */
+
+const btnPrimary =
+  "inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-pill px-4 text-sm font-bold text-white transition-colors hover:bg-[#174a3c]";
+const btnGhost =
+  "inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-rule bg-white px-4 text-sm font-bold text-ink transition-colors hover:border-ink";
+
+function ChipRow({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <p className="text-[13px] font-semibold text-muted">{label}</p>
+      <div className="mt-2 flex flex-wrap gap-2">{children}</div>
+    </div>
+  );
+}
+
+function Chip({
+  children,
+  onClick,
+  tone = "neutral",
+  disabled,
+}: {
+  children: React.ReactNode;
+  onClick: () => void;
+  tone?: "neutral" | "accent";
+  disabled?: boolean;
+}) {
+  const cls =
+    tone === "accent"
+      ? "border-pill/40 bg-[#e4efe9] text-pill hover:border-pill"
+      : "border-rule bg-white text-ink hover:border-ink";
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className={`min-h-[38px] rounded-full border px-3.5 text-left text-sm font-semibold transition-colors disabled:opacity-50 ${cls}`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function Spinner() {
+  return (
+    <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" stroke="currentColor" strokeOpacity=".3" strokeWidth="3" />
+      <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function ArrowIcon() {
+  return (
+    <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M5 12h14M13 6l6 6-6 6" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function LinkIcon() {
+  return (
+    <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function Bar({ className = "" }: { className?: string }) {
+  return <div className={`animate-pulse rounded bg-[#e1e7e3] ${className}`} />;
+}
+
+function ResultSkeleton({ concept, elapsed }: { concept: string; elapsed: number }) {
+  return (
+    <div className="mt-12" aria-busy="true">
+      <p className="text-sm text-muted">
+        &ldquo;{concept}&rdquo; 분석 중 · {elapsed}초
+      </p>
+      <p className="mt-1 text-sm text-muted">
+        키워드를 정리하고 비슷한 제품을 찾고 있어요. 보통 3초 안팎이면 결과가 먼저 나오고,
+        AI 요약은 이어서 채워져요.
+      </p>
+      <Bar className="mt-6 h-9 w-64" />
+      <Bar className="mt-4 h-4 w-full max-w-prose" />
+      <Bar className="mt-2 h-4 w-5/6 max-w-prose" />
+      <div className="mt-10 rounded-xl border-[3px] border-[#d4dcd7] bg-white p-5">
+        <Bar className="h-6 w-32" />
+        {[0, 1, 2, 3, 4].map((i) => (
+          <div key={i} className="mt-4 flex items-center gap-4">
+            <Bar className="h-4 w-32" />
+            <Bar className="h-2.5 flex-1" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ───────────── 결과 ───────────── */
+
 function ResultView({
   data,
   curation,
   status,
+  onCopy,
+  onReset,
 }: {
   data: AnalyzeResponse;
   curation: Curation | null;
   status: CurationStatus;
+  onCopy: () => void;
+  onReset: () => void;
 }) {
   const total = data.meta.totalMatched;
   const base = Math.min(total, 100);
 
   return (
-    <div className="space-y-16 sm:space-y-20">
-      {/* 시장 요약 */}
-      <section aria-labelledby="summary-h">
-        <h2
-          id="summary-h"
-          className="num text-[1.75rem] font-extrabold leading-tight tracking-[-0.02em] sm:text-[2.5rem]"
-        >
-          {total > 0 ? `비슷한 제품 ${fmt(total)}건` : "비슷한 제품을 찾지 못했어요"}
-        </h2>
+    <article aria-labelledby="summary-h" className="mt-12 sm:mt-16">
+      <header className="flex flex-col gap-4 border-b border-rule pb-5 sm:flex-row sm:items-end sm:justify-between">
+        <div className="min-w-0">
+          <p className="truncate text-sm text-muted">&ldquo;{data.concept}&rdquo; 분석 결과</p>
+          <h2
+            id="summary-h"
+            className="num mt-1 text-[1.75rem] font-extrabold leading-tight tracking-[-0.02em] sm:text-[2.25rem]"
+          >
+            {total > 0 ? `비슷한 제품 ${fmt(total)}건` : "비슷한 제품을 찾지 못했어요"}
+          </h2>
+        </div>
+        <div className="flex shrink-0 gap-2">
+          <button type="button" onClick={onCopy} className={btnGhost}>
+            <LinkIcon /> 링크 복사
+          </button>
+          <button type="button" onClick={onReset} className={btnGhost}>
+            새로 분석
+          </button>
+        </div>
+      </header>
+
+      {total > 0 && (
+        <nav aria-label="결과 바로가기" className="mt-4 flex flex-wrap gap-x-5 gap-y-1 text-sm font-semibold">
+          <a href="#r-summary" className="text-pill underline-offset-4 hover:underline">시장 요약</a>
+          <a href="#r-ingredients" className="text-pill underline-offset-4 hover:underline">원료 구성</a>
+          <a href="#r-products" className="text-pill underline-offset-4 hover:underline">비슷한 제품</a>
+        </nav>
+      )}
+
+      <section id="r-summary" className="scroll-mt-20 mt-8">
+        <div className="flex items-center gap-2">
+          <h3 className="text-[15px] font-bold">시장 요약</h3>
+          <span className="rounded bg-[#e4efe9] px-1.5 py-0.5 text-[11px] font-bold text-pill">AI 작성</span>
+        </div>
         {curation ? (
-          <p className="mt-4 max-w-prose text-[17px] leading-[1.8]">{curation.summary}</p>
+          <p className="mt-2 max-w-prose text-[17px] leading-[1.8]">{curation.summary}</p>
         ) : status === "loading" ? (
-          <p className="mt-4 max-w-prose text-[17px] leading-[1.8] text-muted" aria-live="polite">
-            <span className="animate-pulse">AI가 시장 요약과 추천 조합을 쓰고 있어요…</span>
-          </p>
+          <div className="mt-3 max-w-prose" aria-label="AI 요약 작성 중">
+            <Bar className="h-4 w-full" />
+            <Bar className="mt-2 h-4 w-11/12" />
+            <Bar className="mt-2 h-4 w-3/5" />
+            <p className="mt-2 text-sm text-muted">AI가 요약과 추천 원료 조합을 쓰고 있어요. 아래 데이터는 먼저 볼 수 있어요.</p>
+          </div>
         ) : status === "error" ? (
-          <p className="mt-4 max-w-prose text-[15px] leading-relaxed text-muted">
-            AI 요약을 만들지 못했어요. 아래 원료 구성표와 제품 목록은 DB 데이터라 그대로 볼 수 있어요.
+          <p className="mt-2 max-w-prose text-[15px] leading-relaxed text-muted">
+            AI 요약을 만들지 못했어요. 아래 원료 구성과 제품 목록은 식약처 데이터라 그대로 볼 수 있어요.
           </p>
         ) : null}
         {data.keywords.length > 0 && (
-          <p className="mt-5 max-w-prose text-sm leading-relaxed text-muted">
-            검색에 쓴 말: {data.keywords.join(", ")}
-          </p>
+          <div className="mt-4 flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 text-[13px] font-semibold text-muted">분석 키워드</span>
+            {data.keywords.map((k) => (
+              <span key={k} className="rounded-md bg-white px-2 py-0.5 text-[13px] text-ink ring-1 ring-rule">
+                {k}
+              </span>
+            ))}
+          </div>
         )}
       </section>
 
-      {total > 0 && (
-        <IngredientLabel data={data} base={base} curation={curation} status={status} />
-      )}
-
+      {total > 0 && <IngredientLabel data={data} base={base} curation={curation} status={status} />}
       {data.products.length > 0 && <ProductList data={data} />}
-    </div>
+    </article>
   );
 }
 
-/**
- * 건기식 포장의 '영양·기능정보' 표를 닮은 원료 구성표.
- * 위: DB 집계 (실제 사용 빈도), 아래: 추천 조합 (AI 큐레이션).
- */
+/** 건기식 포장의 '영양·기능정보' 표를 닮은 원료 구성표. 위: 식약처 데이터, 아래: AI 추천. */
 function IngredientLabel({
   data,
   base,
@@ -347,65 +538,42 @@ function IngredientLabel({
   const suggestions = curation?.ingredientSuggestions ?? [];
 
   return (
-    <section
-      aria-labelledby="label-h"
-      className="border-[3px] border-ink bg-white"
-    >
+    <section id="r-ingredients" aria-labelledby="label-h" className="scroll-mt-20 mt-12 border-[3px] border-ink bg-white">
       <div className="px-5 pb-3 pt-4 sm:px-7 sm:pt-5">
-        <h2
-          id="label-h"
-          className="text-2xl font-extrabold tracking-[-0.02em] sm:text-[1.75rem]"
-        >
-          원료 구성표
-        </h2>
+        <h3 id="label-h" className="text-2xl font-extrabold tracking-[-0.02em] sm:text-[1.75rem]">
+          원료 구성
+        </h3>
         <p className="num mt-1 text-sm text-muted">
-          비슷한 제품 상위 {fmt(base)}개가 실제로 넣은 기능성 원료
+          비슷한 제품 상위 {fmt(base)}개에 실제로 들어간 기능성 원료예요. 같은 원료의 다른 표기는 하나로 묶었어요.
         </p>
       </div>
-
       <div className="border-t-[6px] border-ink" />
 
       {rows.length > 0 ? (
         <table className="num w-full border-collapse text-[15px]">
           <thead>
             <tr className="border-b-2 border-ink text-left text-xs font-bold">
-              <th scope="col" className="py-2 pl-5 pr-2 sm:pl-7">
-                원료
-              </th>
-              <th scope="col" className="hidden px-2 py-2 text-right sm:table-cell">
-                사용 제품
-              </th>
-              <th scope="col" className="w-[38%] px-2 py-2 sm:w-[30%]">
-                비율
-              </th>
-              <th scope="col" className="hidden py-2 pl-2 pr-7 md:table-cell">
-                함량 예
-              </th>
+              <th scope="col" className="py-2 pl-5 pr-2 sm:pl-7">원료</th>
+              <th scope="col" className="hidden px-2 py-2 text-right sm:table-cell">사용 제품</th>
+              <th scope="col" className="w-[38%] px-2 py-2 sm:w-[30%]">사용 비율</th>
+              <th scope="col" className="hidden py-2 pl-2 pr-7 md:table-cell">함량 예 (1회분)</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((r) => (
               <tr key={r.ingredient} className="border-b border-rule last:border-b-0">
-                <th
-                  scope="row"
-                  className="py-2.5 pl-5 pr-2 text-left font-semibold sm:pl-7"
-                >
+                <th scope="row" className="py-2.5 pl-5 pr-2 text-left font-semibold sm:pl-7">
                   {r.ingredient}
                   <span className="mt-0.5 block text-xs font-normal text-muted md:hidden">
                     {fmt(r.count)}개 제품
                     {r.dosageSamples[0] ? `, 함량 예 ${r.dosageSamples[0].amount}` : ""}
                   </span>
                 </th>
-                <td className="hidden px-2 py-2.5 text-right sm:table-cell">
-                  {fmt(r.count)}개
-                </td>
+                <td className="hidden px-2 py-2.5 text-right sm:table-cell">{fmt(r.count)}개</td>
                 <td className="px-2 py-2.5">
                   <div className="flex items-center gap-2">
                     <div className="h-2.5 flex-1 bg-[#e3e9e5]">
-                      <div
-                        className="h-full bg-pill"
-                        style={{ width: `${(r.frequency / maxF) * 100}%` }}
-                      />
+                      <div className="h-full bg-pill" style={{ width: `${(r.frequency / maxF) * 100}%` }} />
                     </div>
                     <span className="w-10 text-right font-bold">{pct(r.frequency)}</span>
                   </div>
@@ -418,60 +586,53 @@ function IngredientLabel({
           </tbody>
         </table>
       ) : (
-        <p className="px-5 py-4 text-sm text-muted sm:px-7">
-          집계할 원료 정보가 없어요.
-        </p>
+        <p className="px-5 py-4 text-sm text-muted sm:px-7">집계할 원료 정보가 없어요.</p>
       )}
 
-      {status === "loading" && (
+      {(status === "loading" || suggestions.length > 0) && (
         <>
           <div className="border-t-[6px] border-ink" />
           <div className="px-5 pb-6 pt-4 sm:px-7">
-            <h3 className="text-lg font-extrabold">추천 조합</h3>
-            <p className="mt-1 animate-pulse text-sm text-muted">
-              AI 요약과 함께 곧 채워져요.
-            </p>
-          </div>
-        </>
-      )}
-
-      {suggestions.length > 0 && (
-        <>
-          <div className="border-t-[6px] border-ink" />
-          <div className="px-5 pb-6 pt-4 sm:px-7">
-            <h3 className="text-lg font-extrabold">추천 조합</h3>
-            <p className="mt-1 max-w-prose text-sm text-muted">
-              위 데이터를 바탕으로 AI가 고른 주력 원료와, 데이터 밖에서 고른 차별화
-              원료예요. 차별화 원료는 근거 데이터가 없으니 따로 검토가 필요해요.
-            </p>
-            <ul className="mt-4 divide-y divide-rule border-y border-rule">
-              {suggestions.map((s) => {
-                const backed = typeof s.frequency === "number" && s.frequency > 0;
-                return (
-                  <li
-                    key={s.ingredient}
-                    className="grid gap-1 py-3 sm:grid-cols-[minmax(0,14rem)_1fr_auto] sm:items-baseline sm:gap-4"
-                  >
-                    <span className="font-bold">{s.ingredient}</span>
-                    <span className="text-[15px] leading-relaxed text-ink/80">
-                      {s.reason}
-                      {s.dosageHint && (
-                        <span className="text-muted"> 함량 예 {s.dosageHint}</span>
-                      )}
-                    </span>
-                    {backed ? (
-                      <span className="num justify-self-start text-sm font-bold text-pill sm:justify-self-end">
-                        제품 {pct(s.frequency!)}가 사용
-                      </span>
-                    ) : (
-                      <span className="justify-self-start rounded-full bg-capsule/25 px-2.5 py-0.5 text-sm font-bold text-[#7a5208] sm:justify-self-end">
-                        차별화 제안
-                      </span>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
+            <div className="flex items-center gap-2">
+              <h4 className="text-lg font-extrabold">추천 원료 조합</h4>
+              <span className="rounded bg-[#e4efe9] px-1.5 py-0.5 text-[11px] font-bold text-pill">AI 작성</span>
+            </div>
+            {status === "loading" && suggestions.length === 0 ? (
+              <div className="mt-3 space-y-2">
+                <Bar className="h-4 w-2/3" />
+                <Bar className="h-4 w-1/2" />
+              </div>
+            ) : (
+              <>
+                <p className="mt-1 max-w-prose text-sm text-muted">
+                  <b className="text-pill">데이터 근거</b>는 위 표에서 실제 사용 비율이 확인된 원료,{" "}
+                  <b className="text-[#7a5208]">차별화 후보</b>는 AI가 데이터 밖에서 고른 원료라 따로 검토가 필요해요.
+                </p>
+                <ul className="mt-4 divide-y divide-rule border-y border-rule">
+                  {suggestions.map((s) => {
+                    const backed = typeof s.frequency === "number" && s.frequency > 0;
+                    return (
+                      <li key={s.ingredient} className="grid gap-1 py-3 sm:grid-cols-[minmax(0,13rem)_1fr_auto] sm:items-baseline sm:gap-4">
+                        <span className="font-bold">{s.ingredient}</span>
+                        <span className="text-[15px] leading-relaxed text-ink/80">
+                          {s.reason}
+                          {s.dosageHint && <span className="text-muted"> 함량 예 {s.dosageHint}</span>}
+                        </span>
+                        {backed ? (
+                          <span className="num justify-self-start rounded-full bg-[#e4efe9] px-2.5 py-0.5 text-sm font-bold text-pill sm:justify-self-end">
+                            데이터 근거 {pct(s.frequency!)}
+                          </span>
+                        ) : (
+                          <span className="justify-self-start rounded-full bg-capsule/25 px-2.5 py-0.5 text-sm font-bold text-[#7a5208] sm:justify-self-end">
+                            차별화 후보
+                          </span>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </>
+            )}
           </div>
         </>
       )}
@@ -481,28 +642,22 @@ function IngredientLabel({
 
 function ProductList({ data }: { data: AnalyzeResponse }) {
   return (
-    <section aria-labelledby="products-h">
-      <h2
-        id="products-h"
-        className="text-2xl font-extrabold tracking-[-0.02em] sm:text-[1.75rem]"
-      >
-        가장 가까운 제품 {data.products.length}개
-      </h2>
-      <p className="mt-1 text-sm text-muted">
-        검색어가 많이 겹치는 순서예요. 밑줄 친 말이 이 제품과 겹친 검색어예요.
-      </p>
+    <section id="r-products" aria-labelledby="products-h" className="scroll-mt-20 mt-14">
+      <h3 id="products-h" className="text-2xl font-extrabold tracking-[-0.02em] sm:text-[1.75rem]">
+        가장 비슷한 제품 {data.products.length}개
+      </h3>
+      <p className="mt-1 text-sm text-muted">분석 키워드와 많이 겹치는 순서예요. 초록색 태그가 겹친 키워드예요.</p>
 
-      <ol className="mt-6 border-t-2 border-ink">
+      <ol className="mt-5 border-t-2 border-ink">
         {data.products.map((p) => {
           const ings = p.functional_ingredients ?? [];
           return (
             <li key={p.id} className="border-b border-rule py-5">
               <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6">
-                <h3 className="text-[17px] font-bold leading-snug">
-                  {p.product_name ?? "(제품명 없음)"}
-                </h3>
-                <span className="shrink-0 text-sm text-muted">
+                <h4 className="text-[17px] font-bold leading-snug">{p.product_name ?? "(제품명 없음)"}</h4>
+                <span className="num shrink-0 text-sm text-muted">
                   {p.manufacturer ?? "제조사 정보 없음"}
+                  {p.registered_at ? ` | ${shortDate(p.registered_at)} 신고` : ""}
                 </span>
               </div>
               {p.functionality && (
@@ -518,16 +673,13 @@ function ProductList({ data }: { data: AnalyzeResponse }) {
                 </p>
               )}
               {p.matched.length > 0 && (
-                <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-sm">
+                <div className="mt-2.5 flex flex-wrap gap-1.5">
                   {p.matched.map((m) => (
-                    <span
-                      key={m}
-                      className="font-semibold text-pill underline decoration-2 underline-offset-4"
-                    >
+                    <span key={m} className="rounded-md bg-[#e4efe9] px-2 py-0.5 text-[13px] font-semibold text-pill">
                       {m}
                     </span>
                   ))}
-                </p>
+                </div>
               )}
             </li>
           );

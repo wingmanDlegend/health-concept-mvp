@@ -1,4 +1,5 @@
 import type { ScoredProduct } from "./matcher";
+import { canonicalIngredient } from "./ingredient-names";
 
 export type IngredientStat = {
   ingredient: string;
@@ -64,9 +65,7 @@ export function analyzeIngredients(
   return stats.slice(0, topN);
 }
 
+/** 같은 원료의 다른 표기를 하나로 묶는다 (예: dα토코페롤·D-알파-토코페롤 → 비타민E). */
 function normalize(s: string): string {
-  return s
-    .replace(/\s+/g, "")
-    .replace(/[()\[\]{}\-_,.·]/g, "")
-    .trim();
+  return canonicalIngredient(s);
 }

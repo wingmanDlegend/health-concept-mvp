@@ -27,8 +27,8 @@ const krDate = (d: string) => {
 export default function TrendBoard({ trends }: { trends: Trends | null }) {
   if (!trends) {
     return (
-      <section className="mt-24 border-t-2 border-ink pt-8">
-        <h2 className="text-2xl font-extrabold">요즘 건기식 신고 동향</h2>
+      <section id="trends" className="mt-24 scroll-mt-20 border-t-2 border-ink pt-8">
+        <h2 className="text-2xl font-extrabold">시장 동향</h2>
         <p className="mt-2 text-sm text-muted">
           동향 데이터를 불러오지 못했어요. 잠시 후 새로고침해 주세요.
         </p>
@@ -42,24 +42,24 @@ export default function TrendBoard({ trends }: { trends: Trends | null }) {
   const incomplete = t.months.filter((m) => !m.complete).map((m) => m.month);
 
   return (
-    <section aria-labelledby="trend-h" className="mt-16 border-t-2 border-ink pt-8 sm:mt-20">
+    <section id="trends" aria-labelledby="trend-h" className="mt-16 scroll-mt-20 border-t-2 border-ink pt-8 sm:mt-20">
       <h2
         id="trend-h"
         className="text-[1.75rem] font-extrabold leading-tight tracking-[-0.02em] sm:text-[2.25rem]"
       >
-        요즘 건기식 신고 동향
+        시장 동향
       </h2>
       <p className="num mt-3 max-w-prose text-[15px] leading-relaxed text-muted">
         {t.recentLabel}에 신고된 건강기능식품 {fmt(t.recentTotal)}건을 그 전 1년과
-        비교했어요. 원료나 기능성 이름을 누르면 위에서 바로 분석해 드려요.
+        비교했어요. 밑줄 친 원료·기능성을 누르면 그 내용으로 바로 분석해요.
       </p>
 
       <MonthlyChart trends={t} change={change} />
 
       <div className="mt-16 grid gap-x-14 gap-y-16 md:grid-cols-2">
         <Block
-          title="요즘 뜨는 원료"
-          note="신고 제품 중 이 성분을 넣은 비율이 그 전 1년보다 크게 오른 순서"
+          title="신고 비중이 늘어난 원료"
+          note="이 원료가 들어간 제품의 비율이 그 전 1년보다 크게 오른 순서예요"
         >
           <ol className="divide-y divide-rule">
             {t.risingNutrients.map((c) => (
@@ -69,7 +69,7 @@ export default function TrendBoard({ trends }: { trends: Trends | null }) {
                   {pct1(c.baseShare)} → <b className="text-ink">{pct1(c.recentShare)}</b>
                 </span>
                 <span className="text-right text-sm font-bold text-pill">
-                  {c.isNew ? "새로 등장" : `${(c.recentShare / Math.max(c.baseShare, 0.001)).toFixed(1)}배`}
+                  {c.isNew ? "신규" : `${(c.recentShare / Math.max(c.baseShare, 0.001)).toFixed(1)}배`}
                 </span>
               </li>
             ))}
@@ -77,22 +77,22 @@ export default function TrendBoard({ trends }: { trends: Trends | null }) {
         </Block>
 
         <Block
-          title="많이 찾는 기능성"
-          note="최근 3개월 신고 제품의 기능성 표시 비율, 괄호는 그 전 1년 대비 변화"
+          title="많이 신고된 기능성"
+          note="최근 3개월 신고 제품의 기능성 표시 비율이에요. 괄호는 그 전 1년 대비 %p 변화예요"
         >
           <ShareBars items={t.functions.slice(0, 8)} withDelta />
         </Block>
 
         <Block
-          title="많이 쓰는 원료"
-          note="종합비타민에 기본으로 들어가는 비타민·미네랄은 빼고 셌어요"
+          title="자주 쓰인 원료"
+          note="최근 3개월 기준이에요. 종합비타민에 기본으로 들어가는 비타민·미네랄은 뺐어요"
         >
           <ShareBars items={t.topNutrients.slice(0, 8)} />
         </Block>
 
         <Block
-          title="요즘 신고가 많은 제조사"
-          note="최근 3개월 신고 건수, 공장은 회사 단위로 합쳤어요"
+          title="신고가 많은 제조사"
+          note="최근 3개월 신고 건수예요. 공장별 신고는 회사 단위로 합쳤어요"
         >
           <ol className="divide-y divide-rule">
             {t.makers.map((m) => (
@@ -106,8 +106,8 @@ export default function TrendBoard({ trends }: { trends: Trends | null }) {
       </div>
 
       <div className="mt-16">
-        <h3 className="text-xl font-extrabold">새로 신고된 제품</h3>
-        <p className="mt-1 text-sm text-muted">신고일이 가장 최근인 순서예요.</p>
+        <h3 className="text-xl font-extrabold">최근 신고 제품</h3>
+        <p className="mt-1 text-sm text-muted">신고일이 최근인 순서예요.</p>
         <ul className="mt-4 border-t-2 border-ink">
           {t.latest.map((p) => (
             <li
