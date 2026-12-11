@@ -11,7 +11,9 @@
 | 하는 일 | 식약처 건강기능식품 품목신고 자료를 매일 받아 `health_foods`에 **쓰기** | `health_foods`를 **읽기만** 해서 검색·동향 화면을 만든다 |
 | 키 | `service_role` 키 (서버에서만, 절대 `NEXT_PUBLIC_` 금지) | `anon` 키 (공개돼도 읽기만 가능해야 함) |
 
-일반식품(I1250 품목제조보고)·원재료(C002)는 이 테이블에 넣지 않는다. 그쪽 DB 위치는 수집기 대화에서 따로 정한다.
+일반식품(I1250 품목제조보고)·원재료(C002)는 이 테이블에 넣지 않는다. 그쪽은 같은 DB의 `market` 스키마(시장 조사 대화가 2026-12-11 생성)를 쓴다.
+
+**이름 충돌 방지:** 건기식 쪽이 이미 쓰는 이름 — Edge Function `mfds-collector`(`mfds-probe`는 빈 함수), pg_cron 작업 `mfds-collector`, 테이블 `public.collector_state`·`public.collector_runs`, 함수 `public.collector_claim`. 시장 조사 쪽은 다른 이름을 쓴다.
 
 ## 2. 대상
 
