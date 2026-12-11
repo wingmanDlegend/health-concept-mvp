@@ -43,7 +43,7 @@ function form(obj: Record<string, string>) {
   return fd;
 }
 
-async function fetchWithRetry(url: string, init: RequestInit, tries = 3): Promise<Response> {
+async function fetchWithRetry(url: string, init: RequestInit, tries = 4): Promise<Response> {
   let last: unknown;
   for (let i = 0; i < tries; i++) {
     try {
@@ -53,7 +53,7 @@ async function fetchWithRetry(url: string, init: RequestInit, tries = 3): Promis
     } catch (e) {
       last = e;
     }
-    await sleep(800 * (i + 1));
+    await sleep(1500 * (i + 1));
   }
   throw last;
 }
@@ -200,7 +200,8 @@ Deno.serve(async () => {
     .rpc("collector_claim", { p_id: STATE_ID, p_min_gap_seconds: 240 })
     .maybeSingle();
   if (claimErr) return json({ ok: false, error: claimErr.message }, 500);
-  if (!state) return json({ ok: true, skipped: "다른 실행이 최근에 시작됨" });
+  // 거절되면 행이 없다. 혹시 빈 값으로 채운 행이 와도 시작하지 않는다.
+  if (!state || !(state as any).id) return json({ ok: true, skipped: "다른 실행이 최근에 시작됨" });
 
   const s = state as any;
   const today = new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10); // KST
