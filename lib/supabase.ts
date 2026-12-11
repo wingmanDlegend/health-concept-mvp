@@ -14,6 +14,12 @@ if (!url || !anonKey) {
 
 export const supabase = createClient(url ?? "", anonKey ?? "", {
   auth: { persistSession: false },
+  // Next.js 는 서버의 fetch 결과를 기본으로 캐시한다. DB 조회는 항상 최신이어야 하므로 끈다.
+  // (무거운 동향 집계는 lib/trends.ts 에서 데이터 버전별로 따로 캐시한다.)
+  global: {
+    fetch: (input: RequestInfo | URL, init?: RequestInit) =>
+      fetch(input, { ...init, cache: "no-store" }),
+  },
 });
 
 export type HealthFood = {
