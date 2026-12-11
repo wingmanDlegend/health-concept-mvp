@@ -1,6 +1,6 @@
 import Analyzer from "@/components/Analyzer";
 import TrendBoard from "@/components/TrendBoard";
-import { getDataVersion, getTrends } from "@/lib/trends";
+import { getTrendsForPage } from "@/lib/trends";
 
 // 페이지는 열릴 때마다 새로 그린다. 무거운 동향 집계는 데이터가 바뀌었을 때만 다시 한다 (lib/trends.ts).
 export const dynamic = "force-dynamic";
@@ -16,8 +16,7 @@ const krTime = (iso: string) => {
 };
 
 export default async function Page({ searchParams }: { searchParams?: { q?: string } }) {
-  const version = await getDataVersion();
-  const trends = version ? await getTrends(version) : null;
+  const { version, trends, stale } = await getTrendsForPage();
   const q = typeof searchParams?.q === "string" ? searchParams.q.slice(0, 200) : "";
 
   return (
@@ -53,7 +52,7 @@ export default async function Page({ searchParams }: { searchParams?: { q?: stri
           initialQuery={q}
           trending={trends?.risingNutrients.slice(0, 4).map((c) => c.name) ?? []}
         />
-        <TrendBoard trends={trends} />
+        <TrendBoard trends={trends} stale={stale} />
       </main>
 
       <footer className="border-t border-rule">

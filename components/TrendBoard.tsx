@@ -24,13 +24,13 @@ const krDate = (d: string) => {
   return `${y}년 ${m}월 ${day}일`;
 };
 
-export default function TrendBoard({ trends }: { trends: Trends | null }) {
+export default function TrendBoard({ trends, stale = false }: { trends: Trends | null; stale?: boolean }) {
   if (!trends) {
     return (
       <section id="trends" className="mt-24 scroll-mt-20 border-t-2 border-ink pt-8">
         <h2 className="text-2xl font-extrabold">시장 동향</h2>
         <p className="mt-2 text-sm text-muted">
-          동향 데이터를 불러오지 못했어요. 잠시 후 새로고침해 주세요.
+          데이터베이스 응답이 늦어 시장 동향을 불러오지 못했어요. 컨셉 분석은 그대로 쓸 수 있고, 잠시 후 새로고침하면 다시 보여요.
         </p>
       </section>
     );
@@ -49,6 +49,11 @@ export default function TrendBoard({ trends }: { trends: Trends | null }) {
       >
         시장 동향
       </h2>
+      {stale && (
+        <p role="status" className="mt-3 inline-block rounded-md bg-capsule/20 px-2.5 py-1 text-xs font-semibold text-[#7a5208]">
+          지금은 최신 자료를 확인하지 못해, 마지막으로 집계한 자료를 보여 드리고 있어요.
+        </p>
+      )}
       <p className="num mt-3 max-w-prose text-[15px] leading-relaxed text-muted">
         {t.recentLabel}에 신고된 건강기능식품 {fmt(t.recentTotal)}건을 그 전 1년과
         비교했어요. 밑줄 친 원료·기능성을 누르면 그 내용으로 바로 분석해요.

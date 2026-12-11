@@ -73,36 +73,51 @@ export type DataVersion = {
 };
 
 /**
- * DB 의 "현재 버전"을 가볍게 읽는다 (쿼리 3개, 수십 ms).
+ * DB 의 "현재 버전"을 가볍게 읽는다 (쿼리 3개, 수십 ms, 모두 인덱스로 처리).
  * 메인 페이지는 요청마다 이것만 확인하고, 버전이 바뀌었을 때만 무거운 집계를 다시 한다.
+ * DB 가 잠깐 느려 시간 초과가 나는 경우가 있어 한 번 더 시도한다.
  */
 export async function getDataVersion(): Promise<DataVersion | null> {
-  try {
-    const [cnt, col, top] = await Promise.all([
-      supabase.from("health_foods").select("id", { count: "exact", head: true }),
-      supabase
-        .from("health_foods")
-        .select("collected_at")
-        .order("collected_at", { ascending: false, nullsFirst: false })
-        .limit(1),
-      supabase
-        .from("health_foods")
-        .select("registered_at")
-        .not("registered_at", "is", null)
-        .order("registered_at", { ascending: false })
-        .limit(1),
-    ]);
-    if (cnt.error) throw cnt.error;
-    if (top.error || !top.data?.[0]?.registered_at) throw top.error ?? new Error("no data");
-    return {
-      total: cnt.count ?? 0,
-      collectedAt: col.data?.[0]?.collected_at ?? null,
-      dataThrough: top.data[0].registered_at,
-    };
-  } catch (err) {
-    console.error("[trends] version check failed:", err);
-    return null;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      return await readDataVersion();
+    } catch (err) {
+      console.error(`[trends] version check failed (attempt ${attempt}):`, describe(err));
+      if (attempt < 2) await new Promise((r) => setTimeout(r, 400));
+    }
   }
+  return null;
+}
+
+async function readDataVersion(): Promise<DataVersion> {
+  const [cnt, col, top] = await Promise.all([
+    supabase.from("health_foods").select("id", { count: "exact", head: true }),
+    supabase
+      .from("health_foods")
+      .select("collected_at")
+      .order("collected_at", { ascending: false, nullsFirst: false })
+      .limit(1),
+    supabase
+      .from("health_foods")
+      .select("registered_at")
+      .not("registered_at", "is", null)
+      .order("registered_at", { ascending: false })
+      .limit(1),
+  ]);
+  if (cnt.error) throw cnt.error;
+  if (col.error) throw col.error;
+  if (top.error || !top.data?.[0]?.registered_at) throw top.error ?? new Error("no data");
+  return {
+    total: cnt.count ?? 0,
+    collectedAt: col.data?.[0]?.collected_at ?? null,
+    dataThrough: top.data[0].registered_at,
+  };
+}
+
+/** HEAD 요청 오류는 message 가 비어 있어 로그만 봐서는 원인을 알 수 없다. 코드·상태를 같이 남긴다. */
+function describe(err: unknown) {
+  const e = err as any;
+  return { message: e?.message, code: e?.code, details: e?.details, hint: e?.hint, status: e?.status };
 }
 
 /**
@@ -119,8 +134,52 @@ export async function getTrends(v: DataVersion): Promise<Trends | null> {
     return await cached();
   } catch (err) {
     // 실패는 캐시되지 않는다 (computeTrends 가 throw 하므로)
-    console.error("[trends] failed:", err);
+    console.error("[trends] failed:", describe(err));
     return null;
+  }
+}
+
+/**
+ * 마지막으로 성공한 동향. DB 가 잠깐 응답하지 않아도 메인 화면이 비지 않도록 쓰는 예비본이다.
+ * 고정 키라서 기한이 지나도 새 집계가 성공하기 전까지는 이전 값을 그대로 돌려준다.
+ */
+const lastGoodTrends = unstable_cache(
+  async () => {
+    const v = await readDataVersion();
+    return { version: v, trends: await computeTrends(v) };
+  },
+  ["trends-last-good-v1"],
+  { revalidate: 3600 }
+);
+
+let lastGoodInMemory: { version: DataVersion; trends: Trends } | null = null;
+
+export type TrendsResult = {
+  version: DataVersion | null;
+  trends: Trends | null;
+  /** true 면 최신 확인에 실패해 이전에 집계한 자료를 보여 주는 중 */
+  stale: boolean;
+};
+
+/** 메인 페이지용: 최신 동향을 돌려주고, 실패하면 마지막으로 성공한 동향으로 대신한다. */
+export async function getTrendsForPage(): Promise<TrendsResult> {
+  const version = await getDataVersion();
+  if (version) {
+    const trends = await getTrends(version);
+    if (trends) {
+      lastGoodInMemory = { version, trends };
+      // 예비본이 없으면 만들어 두고, 있으면 기한에 맞춰 뒤에서 갱신된다.
+      lastGoodTrends().catch(() => {});
+      return { version, trends, stale: false };
+    }
+  }
+  if (lastGoodInMemory) return { ...lastGoodInMemory, stale: true };
+  try {
+    const fb = await lastGoodTrends();
+    return { ...fb, stale: true };
+  } catch (err) {
+    console.error("[trends] fallback failed:", describe(err));
+    return { version: null, trends: null, stale: false };
   }
 }
 
