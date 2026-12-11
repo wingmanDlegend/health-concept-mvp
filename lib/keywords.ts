@@ -7,7 +7,9 @@ import Anthropic from "@anthropic-ai/sdk";
  */
 export async function extractKeywords(concept: string): Promise<string[]> {
   const apiKey = process.env.ANTHROPIC_API_KEY;
-  const model = process.env.ANTHROPIC_MODEL ?? "claude-sonnet-4-6";
+  const mainModel = process.env.ANTHROPIC_MODEL ?? "claude-sonnet-4-6";
+  // 키워드 뽑기는 짧고 단순한 작업이라 빠른 모델로 충분하다. 첫 결과가 뜨는 시간을 줄이는 핵심.
+  const fastModel = process.env.ANTHROPIC_FAST_MODEL ?? "claude-haiku-4-5";
 
   if (!apiKey) {
     return fallbackKeywords(concept);
@@ -15,6 +17,19 @@ export async function extractKeywords(concept: string): Promise<string[]> {
 
   const client = new Anthropic({ apiKey });
 
+  // 빠른 모델이 이 키로 안 되면(모델 없음 등) 기존 모델로 한 번 더 시도한다.
+  for (const model of fastModel === mainModel ? [mainModel] : [fastModel, mainModel]) {
+    const result = await tryExtract(client, model, concept);
+    if (result) return result;
+  }
+  return fallbackKeywords(concept);
+}
+
+async function tryExtract(
+  client: Anthropic,
+  model: string,
+  concept: string
+): Promise<string[] | null> {
   try {
     const response = await client.messages.create({
       model,
@@ -48,10 +63,9 @@ export async function extractKeywords(concept: string): Promise<string[]> {
       if (cleaned.length > 0) return cleaned.slice(0, 8);
     }
   } catch (err) {
-    console.error("[keywords] LLM extraction failed, falling back:", err);
+    console.error(`[keywords] LLM extraction failed (model=${model}):`, err);
   }
-
-  return fallbackKeywords(concept);
+  return null;
 }
 
 function fallbackKeywords(concept: string): string[] {

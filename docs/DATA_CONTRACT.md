@@ -33,6 +33,7 @@
 | `ingredient_dosages` | jsonb | `[{ingredient, amount, per_serving?, range?}]` — **기준규격의 기능·지표성분**과 함량. 못 뽑으면 `[]` (null 말고) | 원료 동향, 함량 예 |
 | `collected_at` | timestamptz | 이 행을 마지막으로 쓴 시각. **매 upsert마다 갱신** | "자료 기준" 표시 |
 | `detail_url` | text | 상세 링크. 지금은 전부 공통 페이지라 분석기가 안 씀 | – |
+| `search_text` | text, **자동 생성** | `product_name + functionality + functionality_details`. DB가 알아서 채우는 컬럼(GENERATED STORED)이라 **수집기는 쓰지 않는다.** trigram 인덱스 `idx_health_foods_search_text_trgm` | 검색 (2026-12-11 추가) |
 
 `ingredient_dosages[].ingredient`는 기준규격에 적힌 성분명(예: `루테인`, `EPA와 DHA의 합`, `프로바이오틱스 수`)을 그대로 넣는다. 띄어쓰기·동의어 정리는 분석기(`lib/trends.ts`)가 한다.
 

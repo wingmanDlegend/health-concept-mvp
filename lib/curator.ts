@@ -85,7 +85,7 @@ ${ingredientsSnippet || "(없음)"}
   try {
     const response = await client.messages.create({
       model,
-      max_tokens: 3000,
+      max_tokens: 1500,
       messages: [{ role: "user", content: prompt }],
     });
     const text = response.content

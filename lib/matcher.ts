@@ -37,42 +37,41 @@ export async function searchProducts(
 
   const combined = new Map<number, HealthFood>();
 
-  // 1) 텍스트 ILIKE 조회 (키워드 길이 >= 2 만)
-  if (ilikeKeywords.length > 0) {
-    const escaped = ilikeKeywords.map(escapeForIlike);
-    const orClauses: string[] = [];
-    for (const kw of escaped) {
-      orClauses.push(`product_name.ilike.%${kw}%`);
-      orClauses.push(`functionality.ilike.%${kw}%`);
-      orClauses.push(`functionality_details.ilike.%${kw}%`);
-    }
-    const { data, error } = await supabase
-      .from("health_foods")
-      .select(SELECT_COLS)
-      .or(orClauses.join(","))
-      .limit(500);
-    if (error) {
-      console.error("[matcher] supabase error (text):", error);
-      throw new DatabaseUnavailableError(error);
-    }
-    if (data) {
-      for (const row of data) combined.set(row.id, row as HealthFood);
-    }
-  }
-
-  // 2) 배열 overlaps - GIN 인덱스 사용, 모든 키워드 허용
-  const { data: arr, error: aerr } = await supabase
+  // 1) 텍스트 ILIKE: search_text(제품명+기능성+기능성 상세, DB 자동 생성 컬럼)의
+  //    trigram 인덱스 한 개로 찾는다. 예전엔 컬럼 3개 × 키워드라 조건이 3배였다.
+  // 2) 원재료 배열 overlaps: GIN 인덱스, 모든 키워드 허용
+  // 두 조회는 서로 독립이라 동시에 보낸다.
+  const textQuery =
+    ilikeKeywords.length > 0
+      ? supabase
+          .from("health_foods")
+          .select(SELECT_COLS)
+          .or(
+            ilikeKeywords
+              .map(escapeForIlike)
+              .map((kw) => `search_text.ilike.%${kw}%`)
+              .join(",")
+          )
+          .limit(500)
+      : null;
+  const arrayQuery = supabase
     .from("health_foods")
     .select(SELECT_COLS)
     .overlaps("functional_ingredients", keywords)
     .limit(500);
-  if (aerr) {
-    console.error("[matcher] supabase error (array):", aerr);
-    throw new DatabaseUnavailableError(aerr);
+
+  const [textRes, arrRes] = await Promise.all([textQuery, arrayQuery]);
+
+  if (textRes?.error) {
+    console.error("[matcher] supabase error (text):", textRes.error);
+    throw new DatabaseUnavailableError(textRes.error);
   }
-  if (arr) {
-    for (const row of arr) combined.set(row.id, row as HealthFood);
+  if (arrRes.error) {
+    console.error("[matcher] supabase error (array):", arrRes.error);
+    throw new DatabaseUnavailableError(arrRes.error);
   }
+  for (const row of textRes?.data ?? []) combined.set(row.id, row as HealthFood);
+  for (const row of arrRes.data ?? []) combined.set(row.id, row as HealthFood);
 
   const scored: ScoredProduct[] = [];
   for (const row of combined.values()) {

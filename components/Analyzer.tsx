@@ -21,17 +21,22 @@ type AnalyzeResponse = {
     frequency: number;
     dosageSamples: Array<{ amount: string; per_serving?: string }>;
   }>;
-  curation: {
-    summary: string;
-    ingredientSuggestions: Array<{
-      ingredient: string;
-      reason: string;
-      frequency?: number;
-      dosageHint?: string;
-    }>;
-  };
+  /** 0건일 때만 바로 채워져 오고, 보통은 null → /api/curate 로 따로 받는다 */
+  curation: Curation | null;
+  curationInput: { products: Array<{ product_name: string | null; functional_ingredients: string[] }> } | null;
   meta: { totalMatched: number; usedLLM: boolean };
 };
+
+type Curation = {
+  summary: string;
+  ingredientSuggestions: Array<{
+    ingredient: string;
+    reason: string;
+    frequency?: number;
+    dosageHint?: string;
+  }>;
+};
+type CurationStatus = "idle" | "loading" | "done" | "error";
 
 const EXAMPLES = [
   "눈 건강을 챙기고 싶은 40대 직장인용 종합 영양제",
@@ -52,6 +57,9 @@ export default function Analyzer({ trending = [] }: { trending?: string[] }) {
   const [elapsed, setElapsed] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<AnalyzeResponse | null>(null);
+  const [curation, setCuration] = useState<Curation | null>(null);
+  const [curationStatus, setCurationStatus] = useState<CurationStatus>("idle");
+  const requestIdRef = useRef(0);
   const resultRef = useRef<HTMLDivElement>(null);
   const formRef = useRef<HTMLElement>(null);
   const loadingRef = useRef(false);
@@ -85,8 +93,11 @@ export default function Analyzer({ trending = [] }: { trending?: string[] }) {
   }, []);
 
   async function submit(text: string) {
+    const requestId = ++requestIdRef.current;
     setError(null);
     setResult(null);
+    setCuration(null);
+    setCurationStatus("idle");
     setLoading(true);
     loadingRef.current = true;
     try {
@@ -106,12 +117,46 @@ export default function Analyzer({ trending = [] }: { trending?: string[] }) {
         }
         throw new Error(msg);
       }
-      setResult((await res.json()) as AnalyzeResponse);
+      const data = (await res.json()) as AnalyzeResponse;
+      if (requestId !== requestIdRef.current) return;
+      setResult(data);
+      if (data.curation) {
+        setCuration(data.curation);
+        setCurationStatus("done");
+      } else if (data.curationInput) {
+        // 결과는 이미 화면에 띄우고, AI 요약은 뒤이어 받는다.
+        void loadCuration(requestId, data);
+      }
     } catch (e: any) {
       setError(e?.message ?? "요청에 실패했습니다.");
     } finally {
       setLoading(false);
       loadingRef.current = false;
+    }
+  }
+
+  async function loadCuration(requestId: number, data: AnalyzeResponse) {
+    setCurationStatus("loading");
+    try {
+      const res = await fetch("/api/curate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          concept: data.concept,
+          keywords: data.keywords,
+          products: data.curationInput?.products ?? [],
+          ingredients: data.ingredients,
+          totalMatched: data.meta.totalMatched,
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const body = (await res.json()) as { curation: Curation };
+      if (requestId !== requestIdRef.current) return;
+      setCuration(body.curation);
+      setCurationStatus("done");
+    } catch {
+      if (requestId !== requestIdRef.current) return;
+      setCurationStatus("error");
     }
   }
 
@@ -205,8 +250,8 @@ export default function Analyzer({ trending = [] }: { trending?: string[] }) {
         <div aria-live="polite">
           {loading && (
             <p className="mt-8 text-sm text-muted">
-              검색어를 뽑고, DB에서 비슷한 제품을 찾고, 원료를 집계하고
-              있어요. 보통 15~25초 걸려요.
+              검색어를 뽑고 DB에서 비슷한 제품을 찾고 있어요. 결과가 먼저
+              뜨고, AI 요약은 뒤이어 채워져요.
             </p>
           )}
           {error && (
@@ -226,14 +271,22 @@ export default function Analyzer({ trending = [] }: { trending?: string[] }) {
           tabIndex={-1}
           className="mt-16 outline-none sm:mt-20"
         >
-          <ResultView data={result} />
+          <ResultView data={result} curation={curation} status={curationStatus} />
         </div>
       )}
     </>
   );
 }
 
-function ResultView({ data }: { data: AnalyzeResponse }) {
+function ResultView({
+  data,
+  curation,
+  status,
+}: {
+  data: AnalyzeResponse;
+  curation: Curation | null;
+  status: CurationStatus;
+}) {
   const total = data.meta.totalMatched;
   const base = Math.min(total, 100);
 
@@ -247,9 +300,17 @@ function ResultView({ data }: { data: AnalyzeResponse }) {
         >
           {total > 0 ? `비슷한 제품 ${fmt(total)}건` : "비슷한 제품을 찾지 못했어요"}
         </h2>
-        <p className="mt-4 max-w-prose text-[17px] leading-[1.8]">
-          {data.curation.summary}
-        </p>
+        {curation ? (
+          <p className="mt-4 max-w-prose text-[17px] leading-[1.8]">{curation.summary}</p>
+        ) : status === "loading" ? (
+          <p className="mt-4 max-w-prose text-[17px] leading-[1.8] text-muted" aria-live="polite">
+            <span className="animate-pulse">AI가 시장 요약과 추천 조합을 쓰고 있어요…</span>
+          </p>
+        ) : status === "error" ? (
+          <p className="mt-4 max-w-prose text-[15px] leading-relaxed text-muted">
+            AI 요약을 만들지 못했어요. 아래 원료 구성표와 제품 목록은 DB 데이터라 그대로 볼 수 있어요.
+          </p>
+        ) : null}
         {data.keywords.length > 0 && (
           <p className="mt-5 max-w-prose text-sm leading-relaxed text-muted">
             검색에 쓴 말: {data.keywords.join(", ")}
@@ -257,7 +318,9 @@ function ResultView({ data }: { data: AnalyzeResponse }) {
         )}
       </section>
 
-      {total > 0 && <IngredientLabel data={data} base={base} />}
+      {total > 0 && (
+        <IngredientLabel data={data} base={base} curation={curation} status={status} />
+      )}
 
       {data.products.length > 0 && <ProductList data={data} />}
     </div>
@@ -271,13 +334,17 @@ function ResultView({ data }: { data: AnalyzeResponse }) {
 function IngredientLabel({
   data,
   base,
+  curation,
+  status,
 }: {
   data: AnalyzeResponse;
   base: number;
+  curation: Curation | null;
+  status: CurationStatus;
 }) {
   const rows = data.ingredients.slice(0, 10);
   const maxF = Math.max(...rows.map((r) => r.frequency), 0.01);
-  const suggestions = data.curation.ingredientSuggestions;
+  const suggestions = curation?.ingredientSuggestions ?? [];
 
   return (
     <section
@@ -354,6 +421,18 @@ function IngredientLabel({
         <p className="px-5 py-4 text-sm text-muted sm:px-7">
           집계할 원료 정보가 없어요.
         </p>
+      )}
+
+      {status === "loading" && (
+        <>
+          <div className="border-t-[6px] border-ink" />
+          <div className="px-5 pb-6 pt-4 sm:px-7">
+            <h3 className="text-lg font-extrabold">추천 조합</h3>
+            <p className="mt-1 animate-pulse text-sm text-muted">
+              AI 요약과 함께 곧 채워져요.
+            </p>
+          </div>
+        </>
       )}
 
       {suggestions.length > 0 && (
