@@ -1,5 +1,7 @@
 import type { Analysis, Concept } from "./competition";
 
+const scaleText = (v: number) => (v < 0.1 ? "0.1% 미만" : `${v < 10 ? v.toFixed(1) : Math.round(v)}%`);
+
 /** AI 서술에 넘길 사실만 추린다 (브라우저·서버 공용, 순수 함수) */
 const r = (x: { n: number; of: number }) => `${x.n}/${x.of}`;
 
@@ -20,7 +22,7 @@ export function conceptFacts(c: Concept) {
       share_of_all_health_food_reports_last12: c.scale.shareOfAllLast12 != null ? `${(c.scale.shareOfAllLast12 * 100).toFixed(2)}%` : "알 수 없음",
       makers_last12: c.scale.makersLast12,
       top3_makers_share_last12: c.scale.topMakerShare != null ? `${Math.round(c.scale.topMakerShare * 100)}%` : "알 수 없음",
-      search_scale_vs_vitamin: c.demand?.scaleVsAnchor != null ? `'${c.demand.keywords[0]}' 최근 3개월 검색량은 '비타민'의 ${c.demand.scaleVsAnchor}%` : "알 수 없음",
+      search_scale_vs_vitamin: c.demand?.scaleVsAnchor != null ? `'${c.demand.keywords[0]}' 최근 3개월 검색량은 '비타민'의 ${scaleText(c.demand.scaleVsAnchor)}` : "알 수 없음",
       sales_data: "없음 (판매액·판매량·리뷰 미연결)",
     },
     growth: {

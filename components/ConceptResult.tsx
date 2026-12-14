@@ -488,7 +488,7 @@ function MarketBlock({
         )}
         {metric(
           "검색 규모",
-          d?.scaleVsAnchor != null ? `비타민의 ${d.scaleVsAnchor}%` : "관측 부족",
+          d?.scaleVsAnchor != null ? `비타민의 ${d.scaleVsAnchor < 0.1 ? "0.1% 미만" : `${d.scaleVsAnchor < 10 ? d.scaleVsAnchor.toFixed(1) : Math.round(d.scaleVsAnchor)}%`}` : "관측 부족",
           d ? `'${d.keywords[0]}' 최근 3개월 검색량` : "콘셉트 검색어를 찾지 못했어요"
         )}
         {metric(

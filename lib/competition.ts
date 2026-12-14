@@ -869,6 +869,13 @@ function position(amount: string, std: Standard): string | null {
 
 const ANCHOR = "비타민";
 
+/** 비타민 대비 검색 규모 표기: 아주 작으면 '0.1% 미만' */
+export function scaleText(v: number | null): string {
+  if (v == null) return "알 수 없음";
+  if (v < 0.1) return "0.1% 미만";
+  return `${v < 10 ? v.toFixed(1) : Math.round(v)}%`;
+}
+
 export async function attachDemand(a: Analysis): Promise<void> {
   const term = a.scope.need.functionTags[0]?.split(" ")[0] ?? a.scope.definingTerms[0] ?? null;
   const SHAPE_WORD: Record<string, string> = { 분말: "분말", 정: "알약", 캡슐: "캡슐", 젤리: "젤리", 액상: "음료", 환: "환" };
@@ -911,7 +918,7 @@ export async function attachDemand(a: Analysis): Promise<void> {
         pct,
         trend: pct == null ? "관측 부족" : pct >= 10 ? "증가" : pct <= -10 ? "감소" : "유지",
         series: series.slice(-24),
-        scaleVsAnchor: anchorRecent > 0 ? Math.round((recent / anchorRecent) * 1000) / 10 : null,
+        scaleVsAnchor: anchorRecent > 0 ? Math.round((recent / anchorRecent) * 10000) / 100 : null,
         anchor: ANCHOR,
       };
     }
@@ -952,7 +959,7 @@ export function decide(a: Analysis): Decision[] {
         : `콘셉트 전용 검색어로 관측된 수요 없음${c.demand ? ` (원료 일반 검색 ${c.demand.pct ?? "–"}%는 고객 수요로 쓰지 않음)` : ""}`,
       `분류 제품 ${c.size.n}개 · 근거 수준 ${c.evidence}`,
       c.demand?.kind === "concept" && c.demand.scaleVsAnchor != null
-        ? `검색 규모: '${c.demand.keywords[0]}'는 '${c.demand.anchor}' 검색량의 ${c.demand.scaleVsAnchor}%`
+        ? `검색 규모: '${c.demand.keywords[0]}'는 '${c.demand.anchor}' 검색량의 ${scaleText(c.demand.scaleVsAnchor)}`
         : "검색 규모: 콘셉트 검색어 관측 부족",
       ...(crowded ? [`최근 12개월 신고가 ${c.supply.last12}건으로 경쟁이 붐벼요.`] : []),
       "구매 성과: 판매·리뷰 자료가 연결되지 않아 미확인"
