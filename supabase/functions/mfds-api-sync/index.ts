@@ -123,6 +123,7 @@ function toHealthFood(r: Row, now: string) {
     capsule_ingredients: splitList(r.CAP_RAWMTRL_NM),
     license_no: r.LCNS_NO || null,
     product_type: r.PRDLST_CDNM || null,
+    product_shape: r.PRDT_SHAP_CD_NM || null,
     indicator_ingredients: r.RAWMTRL_NM || null,
     recognition_nos: recognitionNos(r.INDIV_RAWMTRL_NM),
     mfds_updated_at: ymd(r.LAST_UPDT_DTM),
