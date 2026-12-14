@@ -123,6 +123,17 @@ export default function ConceptResult({
           buyReason: fix(c.buyReason),
           differentiation: fix(c.differentiation),
           changeSpec: fix(c.changeSpec),
+          market: c.market
+            ? {
+                ...c.market,
+                reason: fix(c.market.reason),
+                size: fix(c.market.size),
+                growth: fix(c.market.growth),
+                competition: fix(c.market.competition),
+                risk: fix(c.market.risk),
+                check: fix(c.market.check),
+              }
+            : null,
         })),
         decision: n.decision
           ? { whyNow: fix(n.decision.whyNow), counter: fix(n.decision.counter), changeIf: fix(n.decision.changeIf) }
@@ -341,6 +352,11 @@ export default function ConceptResult({
                             {c.label}
                           </button>
                           <p className="num mt-0.5 text-[12.5px] text-muted">직접 경쟁군 중 {ratio(c.size)}</p>
+                          {n?.market && (
+                            <p className="mt-1">
+                              <VerdictBadge v={n.market.verdict} />
+                            </p>
+                          )}
                           {n?.oneLiner && (
                             <p className="mt-1.5 leading-snug">
                               {n.oneLiner}
@@ -396,7 +412,9 @@ export default function ConceptResult({
         )}
       </section>
 
-      {sel && <ConceptDetail key={sel.id} c={sel} n={nOf(sel.id)} idea={scope.idea} />}
+      {sel && (
+        <ConceptDetail key={sel.id} c={sel} n={nOf(sel.id)} idea={scope.idea} narrState={narrState} onLoad={loadNarrative} marketLast12={data.marketLast12} />
+      )}
 
       {data.decisions.length > 0 && (
         <DecisionSection data={data} ordered={ordered} narr={narr} narrState={narrState} onLoad={loadNarrative} />
@@ -424,6 +442,110 @@ export default function ConceptResult({
   );
 }
 
+/* ───────── 시장성 ───────── */
+
+function VerdictBadge({ v }: { v: "높음" | "보통" | "낮음" | "판단 보류" }) {
+  const cls =
+    v === "높음" ? "bg-pill text-white" : v === "보통" ? "bg-[#e4efe9] text-pill" : v === "낮음" ? "bg-[#f3ece8] text-[#7a3d22]" : "bg-[#efeae0] text-[#5b4a22]";
+  return <span className={`inline-block whitespace-nowrap rounded px-1.5 py-0.5 text-[12px] font-bold ${cls}`}>시장성 {v}</span>;
+}
+
+function MarketBlock({
+  c,
+  n,
+  narrState,
+  onLoad,
+  marketLast12,
+}: {
+  c: Concept;
+  n?: ConceptNarrative;
+  narrState: "idle" | "loading" | "done" | "error";
+  onLoad: () => void;
+  marketLast12: number | null;
+}) {
+  const sp = c.supply.prev12 ? Math.round((c.supply.last12 / c.supply.prev12 - 1) * 100) : null;
+  const d = c.demand;
+  const m = n?.market;
+  const metric = (label: string, value: string, sub?: string) => (
+    <div className="rounded-lg bg-paper/70 p-3">
+      <p className="text-[12.5px] font-bold text-muted">{label}</p>
+      <p className="num mt-0.5 text-[17px] font-extrabold">{value}</p>
+      {sub && <p className="num mt-0.5 text-[12px] text-muted">{sub}</p>}
+    </div>
+  );
+  return (
+    <div className="mt-6">
+      <h4 className="text-[16px] font-extrabold">이 방향, 시장에서 통할까?</h4>
+      <p className="mt-0.5 text-[13px] text-muted">판매액 자료가 없어 신고·제조사·검색으로 규모와 성장성을 가늠해요.</p>
+
+      <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+        {metric(
+          "시장 규모 (신고)",
+          `최근 12개월 ${fmt(c.supply.last12)}건`,
+          c.scale.shareOfAllLast12 != null && marketLast12
+            ? `전체 건기식 신고 ${fmt(marketLast12)}건 중 ${(c.scale.shareOfAllLast12 * 100).toFixed(2)}%`
+            : `이 방향 제품 ${fmt(c.size.n)}개`
+        )}
+        {metric(
+          "검색 규모",
+          d?.scaleVsAnchor != null ? `비타민의 ${d.scaleVsAnchor}%` : "관측 부족",
+          d ? `'${d.keywords[0]}' 최근 3개월 검색량` : "콘셉트 검색어를 찾지 못했어요"
+        )}
+        {metric(
+          "성장성",
+          `신고 ${sp == null ? (c.supply.last12 ? "신규" : "–") : `${sp > 0 ? "+" : ""}${sp}%`}`,
+          `검색 ${d?.pct == null ? "관측 부족" : `${d.pct > 0 ? "+" : ""}${d.pct}%`} · 최근 3개월 기준`
+        )}
+        {metric(
+          "경쟁 강도",
+          `제조사 ${c.scale.makersLast12}곳`,
+          c.scale.topMakerShare != null
+            ? `상위 3곳이 최근 신고의 ${Math.round(c.scale.topMakerShare * 100)}%${c.scale.topMakers[0] ? ` (${c.scale.topMakers[0].name} ${c.scale.topMakers[0].n}건)` : ""}`
+            : "최근 12개월 신고 없음"
+        )}
+      </div>
+
+      {m ? (
+        <div className="mt-3 rounded-lg border border-[#e6d3a5] bg-[#fdf8ec] p-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <VerdictBadge v={m.verdict} />
+            <span className="text-[13px] font-bold text-[#7a5310]">
+              AI 시장성 평가 <AiTag />
+            </span>
+          </div>
+          <p className="mt-2 text-[15px] font-semibold leading-relaxed">{m.reason}</p>
+          <dl className="mt-3 grid gap-x-6 gap-y-2.5 text-[14px] leading-relaxed sm:grid-cols-2">
+            {[
+              ["시장 규모", m.size],
+              ["성장성", m.growth],
+              ["경쟁·진입 난이도", m.competition],
+              ["가장 큰 위험", m.risk],
+            ].map(([k, v]) => (
+              <div key={k}>
+                <dt className="text-[12.5px] font-bold text-muted">{k}</dt>
+                <dd>{v}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="mt-3 border-t border-[#e6d3a5] pt-2.5 text-[13.5px]">
+            <b>판단을 굳히려면</b> {m.check}
+          </p>
+        </div>
+      ) : (
+        <div className="mt-3 flex flex-col gap-2 rounded-lg border border-dashed border-[#d9b46a] bg-[#fdf8ec] p-3.5 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-[13.5px]">
+            위 지표로 이 방향이 시장에서 통할지, 규모·성장성·경쟁을 AI가 해석해 드려요.
+            {narrState === "error" && <span className="font-semibold text-[#a33a1d]"> 방금은 받지 못했어요.</span>}
+          </p>
+          <button type="button" onClick={onLoad} disabled={narrState === "loading"} className={`${btnPrimary} shrink-0`}>
+            {narrState === "loading" ? "AI가 정리하는 중…" : "AI 분석 결과 확인하기"}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /* ───────── AI 분석 결과 버튼 ───────── */
 
 function AiPanel({ state, onLoad }: { state: "idle" | "loading" | "done" | "error"; onLoad: () => void }) {
@@ -436,13 +558,19 @@ function AiPanel({ state, onLoad }: { state: "idle" | "loading" | "done" | "erro
   }
   return (
     <div className="mt-4 flex flex-col gap-3 rounded-xl border border-dashed border-[#d9b46a] bg-[#fdf8ec] p-4 sm:flex-row sm:items-center sm:justify-between">
-      <p className="text-[14px] leading-relaxed">
-        <b>지금 보이는 값은 모두 데이터에서 계산한 결과예요.</b>
-        <span className="block text-[13px] text-muted">
-          AI 분석을 열면 방향마다 콘셉트 설명, 주요 고객과 구매 이유, 차별화 지점, 투자 판단 이유를 정리해 드려요.
-          {state === "error" && " 방금은 받지 못했어요. 다시 눌러 주세요."}
-        </span>
-      </p>
+      <div className="text-[14px] leading-relaxed">
+        <b>AI 분석에서 방향마다 이런 걸 정리해 드려요</b>
+        <ul className="mt-1 grid gap-x-6 gap-y-0.5 text-[13px] text-muted sm:grid-cols-2">
+          <li>시장에서 통할지 (시장성 판단과 이유)</li>
+          <li>시장 규모와 성장성 해석</li>
+          <li>경쟁 강도와 진입 난이도, 가장 큰 위험</li>
+          <li>주요 고객과 구매 이유, 차별화 지점</li>
+          <li>어느 방향에 먼저 투자할지와 그 이유</li>
+          <li>판단을 굳히려면 다음에 확인할 것</li>
+        </ul>
+        {state === "error" && <p className="mt-1 text-[13px] font-semibold text-[#a33a1d]">방금은 받지 못했어요. 다시 눌러 주세요.</p>}
+        {state === "loading" && <p className="mt-1 text-[13px] text-muted">방향마다 나눠 정리하고 있어요. 20~40초쯤 걸려요.</p>}
+      </div>
       <button type="button" onClick={onLoad} disabled={state === "loading"} className={`${btnPrimary} shrink-0`}>
         {state === "loading" ? "AI가 정리하는 중…" : "AI 분석 결과 확인하기"}
       </button>
@@ -452,7 +580,21 @@ function AiPanel({ state, onLoad }: { state: "idle" | "loading" | "done" | "erro
 
 /* ───────── 선택한 콘셉트 ───────── */
 
-function ConceptDetail({ c, n, idea }: { c: Concept; n?: ConceptNarrative; idea: string }) {
+function ConceptDetail({
+  c,
+  n,
+  idea,
+  narrState,
+  onLoad,
+  marketLast12,
+}: {
+  c: Concept;
+  n?: ConceptNarrative;
+  idea: string;
+  narrState: "idle" | "loading" | "done" | "error";
+  onLoad: () => void;
+  marketLast12: number | null;
+}) {
   const [showAll, setShowAll] = useState(false);
   const comp = c.competitor;
   const confirmed = comp.retail.length > 0;
@@ -464,7 +606,9 @@ function ConceptDetail({ c, n, idea }: { c: Concept; n?: ConceptNarrative; idea:
         {c.label}
       </h3>
 
-      <div className="mt-5 grid gap-6 lg:grid-cols-2">
+      <MarketBlock c={c} n={n} narrState={narrState} onLoad={onLoad} marketLast12={marketLast12} />
+
+      <div className="mt-8 grid gap-6 lg:grid-cols-2">
         <div>
           <h4 className="text-[15px] font-bold">분류 근거</h4>
           <ul className="mt-2 space-y-1.5 text-[14.5px] leading-relaxed">

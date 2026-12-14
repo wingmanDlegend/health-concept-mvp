@@ -6,8 +6,19 @@ import Anthropic from "@anthropic-ai/sdk";
  * 판매량·가격·리뷰·성공 확률처럼 자료가 없는 내용은 만들지 않게 한다.
  */
 
+export type MarketView = {
+  verdict: "높음" | "보통" | "낮음" | "판단 보류";
+  reason: string; // 시장에서 통할지 판단 이유
+  size: string; // 시장 규모 해석 (대리 지표 기준)
+  growth: string; // 성장성 해석
+  competition: string; // 경쟁 강도·진입 난이도
+  risk: string; // 가장 큰 위험
+  check: string; // 판단을 굳히려면 확인할 것
+};
+
 export type ConceptNarrative = {
   id: string;
+  market: MarketView | null;
   oneLiner: string; // 제품 콘셉트 한 문장
   customer: string; // 주요 고객
   buyReason: string; // 구매 이유 (가설)
@@ -77,8 +88,28 @@ const NARRATIVE_SCHEMA = {
       type: "array",
       items: {
         type: "object",
-        properties: { id: str, one_liner: str, customer: str, buy_reason: str, differentiation: str, change_spec: str },
-        required: ["id", "one_liner", "customer", "buy_reason", "differentiation", "change_spec"],
+        properties: {
+          id: str,
+          market: {
+            type: "object",
+            properties: {
+              verdict: { type: "string", enum: ["높음", "보통", "낮음", "판단 보류"] },
+              reason: str,
+              size: str,
+              growth: str,
+              competition: str,
+              risk: str,
+              check: str,
+            },
+            required: ["verdict", "reason", "size", "growth", "competition", "risk", "check"],
+          },
+          one_liner: str,
+          customer: str,
+          buy_reason: str,
+          differentiation: str,
+          change_spec: str,
+        },
+        required: ["id", "market", "one_liner", "customer", "buy_reason", "differentiation", "change_spec"],
       },
     },
   },
@@ -107,26 +138,73 @@ const safeParse = (t: string) => {
 };
 const s = (v: unknown, max = 220) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 
-export async function writeNarrative(facts: any): Promise<Narrative | null> {
-  const system = `당신은 건강기능식품 상품기획 컨설턴트입니다. 분석 엔진이 계산한 사실을 받아 기획자가 읽을 문장을 씁니다.
-${RULES}
-출력 형식:
-{"concepts":[{"id":"c1","one_liner":"제품 콘셉트 한 문장","customer":"주요 고객","buy_reason":"구매 이유(가설임을 전제로)","differentiation":"차별화 후보 중 가장 유력한 것 하나와 이유","change_spec":"직접 경쟁 품목 대비 바꿀 만한 사양"}],
- "decision":{"why_now":"우선 콘셉트를 먼저 볼 이유","counter":"가장 강한 반대 근거","change_if":"추천을 바꿀 조건"}}`;
-  const out = await callJson(system, `facts:\n${JSON.stringify(facts)}`, 4000, NARRATIVE_SCHEMA);
-  if (!out) return null;
+const MARKET_RULES = `시장성 평가(market) 규칙:
+- 판매액 자료가 없으므로 원화 시장 규모·판매량·점유율을 숫자로 추정하지 않습니다. market_size_proxies(신고 수, 전체 신고 중 비중, 제조사 수, 비타민 대비 검색 규모)만으로 규모를 해석합니다.
+- verdict는 "높음/보통/낮음/판단 보류" 중 하나. 기준: 검색 규모가 의미 있고(비타민의 수 % 이상) 검색과 신고가 함께 늘면 높음, 한쪽만 늘거나 규모가 작으면 보통, 검색과 신고가 함께 줄거나 규모가 매우 작으면 낮음, 검색 자료가 없고 제품도 적으면 판단 보류.
+- competition은 제조사 수와 상위 3개 제조사 비중으로 경쟁 강도와 진입 난이도를 말합니다.
+- check는 판단을 굳히기 위해 다음에 확인할 구체적인 것 하나 (예: 상위 판매 상품 5개의 판매가·리뷰 수).
+- 각 항목 90자 이내, 숫자를 근거로 씁니다.`;
+
+const CONCEPT_SCHEMA = (NARRATIVE_SCHEMA.properties.concepts as any).items;
+const DECISION_SCHEMA = NARRATIVE_SCHEMA.properties.decision;
+
+function readConcept(c: any): ConceptNarrative {
   return {
-    concepts: (Array.isArray(out.concepts) ? out.concepts : []).slice(0, 4).map((c: any) => ({
-      id: s(c?.id, 5),
-      oneLiner: s(c?.one_liner),
-      customer: s(c?.customer),
-      buyReason: s(c?.buy_reason),
-      differentiation: s(c?.differentiation, 300),
-      changeSpec: s(c?.change_spec, 300),
-    })),
-    decision: (out.decision = typeof out.decision === "string" ? safeParse(out.decision) : out.decision)
-      ? { whyNow: s(out.decision.why_now, 400), counter: s(out.decision.counter, 400), changeIf: s(out.decision.change_if, 400) }
-      : null,
+    id: s(c?.id, 5),
+    market:
+      c?.market && typeof c.market === "object"
+        ? {
+            verdict: (["높음", "보통", "낮음", "판단 보류"].includes(c.market.verdict) ? c.market.verdict : "판단 보류") as MarketView["verdict"],
+            reason: s(c.market.reason, 200),
+            size: s(c.market.size, 200),
+            growth: s(c.market.growth, 200),
+            competition: s(c.market.competition, 200),
+            risk: s(c.market.risk, 200),
+            check: s(c.market.check, 200),
+          }
+        : null,
+    oneLiner: s(c?.one_liner),
+    customer: s(c?.customer),
+    buyReason: s(c?.buy_reason),
+    differentiation: s(c?.differentiation, 300),
+    changeSpec: s(c?.change_spec, 300),
+  };
+}
+
+/**
+ * 방향마다 따로(동시에) 쓰고, 투자 판단은 한 번 더 쓴다.
+ * 한 번에 쓰면 길어져 시간이 오래 걸리므로 나눠서 기다리는 시간을 줄인다.
+ */
+export async function writeNarrative(facts: any): Promise<Narrative | null> {
+  const base = `당신은 건강기능식품 상품기획 컨설턴트입니다. 분석 엔진이 계산한 사실을 받아 기획자가 읽을 문장을 씁니다.
+${RULES}`;
+  const concepts: any[] = Array.isArray(facts?.concepts) ? facts.concepts.slice(0, 4) : [];
+  if (concepts.length === 0) return null;
+  const shared = { idea: facts.idea, target: facts.target, user_phrase: facts.user_phrase, official_claims: facts.official_claims, direct_competitors: facts.direct_competitors, characteristic_ingredients: facts.characteristic_ingredients };
+
+  const conceptCalls = concepts.map((c) =>
+    callJson(
+      `${base}
+${MARKET_RULES}
+지금은 방향 하나(id: ${c.id})만 씁니다. 이 방향이 시장에서 통할지, 규모와 성장성, 경쟁 강도를 먼저 평가하고, 이어서 콘셉트·고객·차별화를 씁니다.`,
+      `공통 사실:\n${JSON.stringify(shared)}\n\n이 방향의 사실:\n${JSON.stringify(c)}`,
+      1800,
+      CONCEPT_SCHEMA
+    ).then((out) => (out ? readConcept({ ...out, id: c.id }) : null))
+  );
+  const decisionCall = callJson(
+    `${base}
+여러 방향 중 우선 볼 방향(first)과 차순위(second)를 비교해, 지금 이 방향을 먼저 볼 이유, 가장 강한 반대 근거, 추천을 바꿀 조건을 씁니다. 각 90자 이내.`,
+    `facts:\n${JSON.stringify({ ...shared, decision: facts.decision, concepts: concepts.map((c) => ({ id: c.id, label: c.label, growth: c.growth, market_size_proxies: c.market_size_proxies })) })}`,
+    800,
+    DECISION_SCHEMA
+  );
+  const [results, decision] = await Promise.all([Promise.all(conceptCalls), decisionCall]);
+  const ok = results.filter((x): x is ConceptNarrative => !!x);
+  if (ok.length === 0) return null;
+  return {
+    concepts: ok,
+    decision: decision ? { whyNow: s(decision.why_now, 400), counter: s(decision.counter, 400), changeIf: s(decision.change_if, 400) } : null,
   };
 }
 

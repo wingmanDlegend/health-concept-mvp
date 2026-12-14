@@ -7,7 +7,7 @@ const fmt = (n: number) => n.toLocaleString("ko-KR");
 const f1 = (n: number) => (Math.round(n * 10) / 10).toLocaleString("ko-KR");
 const pct1 = (f: number) => `${(f * 100).toFixed(1)}%`;
 const signed = (n: number | null) => (n == null ? "–" : `${n > 0 ? "+" : ""}${n}%`);
-const shortMonth = (m: string) => `${Number(m.slice(5, 7))}월`;
+const shortMonth = (m: string) => `${m.slice(2, 4)}.${Number(m.slice(5, 7))}월`;
 
 /**
  * 처음 화면의 시장 동향 요약판.
@@ -44,7 +44,7 @@ export default function HomeTrends({
     .sort((a, b) => (b.demandPct ?? 0) - (a.demandPct ?? 0))
     .slice(0, 3);
   const hot = signals
-    .filter((s) => s.status === "overheated")
+    .filter((s) => s.status === "overheated" && (s.hfPct ?? 0) >= 10)
     .sort((a, b) => (b.hfPct ?? 0) - (a.hfPct ?? 0))
     .slice(0, 3);
   const watch = new Set(signals.map((s) => s.keyword));

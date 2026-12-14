@@ -9,7 +9,7 @@ const cached = unstable_cache(
     if (!out) throw new Error("AI 결과 없음");
     return out;
   },
-  ["narrative-v1"],
+  ["narrative-v2"],
   { revalidate: 604800 }
 );
 

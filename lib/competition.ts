@@ -68,6 +68,13 @@ export type Concept = {
   functionTags: { name: string; used: Ratio }[];
   singleShare: Ratio;
   supply: { last12: number; prev12: number; trend: "증가" | "유지" | "감소"; series: { m: string; v: number }[] };
+  // 시장 규모 대리 지표 (판매액 자료가 없어 신고·제조사·검색으로 본다)
+  scale: {
+    shareOfAllLast12: number | null; // 최근 12개월 전체 건기식 신고 중 이 방향 비중
+    makersLast12: number; // 최근 12개월 이 방향 제품을 신고한 제조사 수
+    topMakerShare: number | null; // 최근 12개월 신고 중 상위 3개 제조사 비중
+    topMakers: { name: string; n: number }[];
+  };
   demand: DemandSignal | null;
   representative: ProductCard;
   competitor: CompetitorPick;
@@ -108,6 +115,8 @@ export type DemandSignal = {
   pct: number | null;
   trend: "증가" | "유지" | "감소" | "관측 부족";
   series: { m: string; v: number }[];
+  scaleVsAnchor: number | null; // 최근 3개월 검색량이 '비타민' 검색량의 몇 %인지
+  anchor: string;
 };
 
 export type Decision = {
@@ -120,6 +129,7 @@ export type Decision = {
 
 export type Analysis = {
   scope: Scope;
+  marketLast12: number | null; // 최근 12개월 전체 건기식 신고 수 (식약처 목록 등재)
   period: { from: string | null; latestMonth: string };
   counts: {
     searchResults: number; // 탐색어까지 넓게 걸린 제품 수
@@ -170,6 +180,26 @@ const getBaseline = unstable_cache(
 );
 
 const SHAPE_MARKET: Record<string, number> = { 정: 0.29, 캡슐: 0.26, 분말: 0.21, 액상: 0.12, 젤리: 0.03, 환: 0.02 };
+
+/** 최근 12개월(지난달까지) 전체 건기식 신고 수: 방향별 비중의 분모 */
+const getMarketLast12 = unstable_cache(
+  async (): Promise<number | null> => {
+    const nowYm = new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 7);
+    const [y, m] = nowYm.split("-").map(Number);
+    const end = `${nowYm}-01`;
+    const start = new Date(Date.UTC(y, m - 13, 1)).toISOString().slice(0, 10);
+    const { count, error } = await supabase
+      .from("health_foods")
+      .select("id", { count: "exact", head: true })
+      .gte("registered_at", start)
+      .lt("registered_at", end)
+      .neq("api_listed", false);
+    if (error) throw error;
+    return count ?? null;
+  },
+  ["market-last12-v1"],
+  { revalidate: 21600 }
+);
 
 /* ───────── 도우미 ───────── */
 
@@ -315,11 +345,12 @@ export async function analyzeIdea(
   scope: Scope,
   opts: { fromDate?: string | null; segment?: "single" | "complex" | null } = {}
 ): Promise<Analysis> {
-  const [retrieved, searchResults, baseline, standards] = await Promise.all([
+  const [retrieved, searchResults, baseline, standards, marketLast12] = await Promise.all([
     retrieve(scope, opts.fromDate ?? null),
     countSearchResults(scope).catch(() => 0),
     getBaseline(),
     getStandards().catch(() => ({} as Record<string, Standard>)),
+    getMarketLast12().catch(() => null),
   ]);
 
   const exGender: Product[] = [];
@@ -455,8 +486,13 @@ export async function analyzeIdea(
     .filter((x) => x.list.length > 0)
     .map((x) => ({ reason: x.reason, n: x.list.length, examples: x.list.slice(0, 3).map((p) => p.product_name) }));
 
+  for (const c of concepts) {
+    c.scale.shareOfAllLast12 = marketLast12 ? c.supply.last12 / marketLast12 : null;
+  }
+
   return {
     scope,
+    marketLast12,
     period: { from: opts.fromDate ?? null, latestMonth },
     counts: {
       // 넓은 검색 수를 세지 못했거나(시간 초과) 더 작게 나오면 불러온 후보 수를 쓴다
@@ -608,6 +644,16 @@ function describe(
     if (m >= from12 && m <= lastComplete) last12++;
     else if (m >= from24 && m < from12) prev12++;
   }
+  // 최근 12개월 제조사 (공장 이름을 떼고 회사 단위로)
+  const makerName = (x: string | null) =>
+    (x ?? "미상").replace(/\(주\)|주식회사|㈜|\s/g, "").replace(/(제\d+)?공장$|[가-힣]+공장$/, "") || "미상";
+  const makerCount = new Map<string, number>();
+  for (const p of M) {
+    const mk = monthKey(p.registered_at);
+    if (mk >= from12 && mk <= lastComplete) makerCount.set(makerName(p.manufacturer), (makerCount.get(makerName(p.manufacturer)) ?? 0) + 1);
+  }
+  const makersSorted = [...makerCount.entries()].sort((a, b) => b[1] - a[1]);
+  const top3 = makersSorted.slice(0, 3).reduce((a, [, n]) => a + n, 0);
   const trend = last12 >= prev12 * 1.2 && last12 - prev12 >= 3 ? "증가" : last12 <= prev12 * 0.8 && prev12 - last12 >= 3 ? "감소" : "유지";
 
   // 이름 (사실 기반)
@@ -755,6 +801,12 @@ function describe(
     functionTags,
     singleShare: { n: singleN, of: n },
     supply: { last12, prev12, trend, series: months.map((m) => ({ m, v: byMonth.get(m)! })) },
+    scale: {
+      shareOfAllLast12: null,
+      makersLast12: makersSorted.length,
+      topMakerShare: last12 ? top3 / last12 : null,
+      topMakers: makersSorted.slice(0, 3).map(([name, n]) => ({ name, n })),
+    },
     demand: null,
     representative,
     competitor: { product: comp, retail: [], sameCustomerWhy, strengths },
@@ -812,6 +864,8 @@ function position(amount: string, std: Standard): string | null {
 
 /* ───────── 4. 콘셉트 전용 검색 수요 ───────── */
 
+const ANCHOR = "비타민";
+
 export async function attachDemand(a: Analysis): Promise<void> {
   const term = a.scope.need.functionTags[0]?.split(" ")[0] ?? a.scope.definingTerms[0] ?? null;
   const SHAPE_WORD: Record<string, string> = { 분말: "분말", 정: "알약", 캡슐: "캡슐", 젤리: "젤리", 액상: "음료", 환: "환" };
@@ -829,12 +883,15 @@ export async function attachDemand(a: Analysis): Promise<void> {
     const r = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-      body: JSON.stringify({ groups: groups.map(({ name, keywords }) => ({ name, keywords })) }),
+      // '비타민'을 같은 요청에 넣어, 상대값인 검색량을 비타민 대비 규모로 읽는다
+      body: JSON.stringify({ groups: [...groups.map(({ name, keywords }) => ({ name, keywords })), { name: "anchor", keywords: [ANCHOR] }] }),
       signal: AbortSignal.timeout(8000),
       cache: "no-store",
     });
     const body = await r.json();
     if (!body?.ok) throw new Error(body?.error ?? `HTTP ${r.status}`);
+    const anchorVals: number[] = (body.groups.find((x: any) => x.name === "anchor")?.data ?? []).map((p: any) => p.v);
+    const anchorRecent = avg(anchorVals.slice(-3));
     for (const c of a.concepts) {
       const g = groups.find((x) => x.name === c.id)!;
       const series: { m: string; v: number }[] = body.groups.find((x: any) => x.name === c.id)?.data ?? [];
@@ -851,6 +908,8 @@ export async function attachDemand(a: Analysis): Promise<void> {
         pct,
         trend: pct == null ? "관측 부족" : pct >= 10 ? "증가" : pct <= -10 ? "감소" : "유지",
         series: series.slice(-24),
+        scaleVsAnchor: anchorRecent > 0 ? Math.round((recent / anchorRecent) * 1000) / 10 : null,
+        anchor: ANCHOR,
       };
     }
   } catch (e) {
