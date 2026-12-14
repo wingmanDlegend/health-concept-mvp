@@ -7,10 +7,10 @@ export default function MonthChanges({ changes }: { changes: Change[] }) {
   if (changes.length === 0) return null;
   const w = changes[0].window;
   return (
-    <section aria-labelledby="chg-h" className="mt-8">
-      <h3 id="chg-h" className="text-[1.25rem] font-extrabold tracking-[-0.01em] sm:text-[1.375rem]">
+    <div aria-labelledby="chg-h" className="mt-10">
+      <h2 id="chg-h" className="text-[1.5rem] font-extrabold tracking-[-0.02em] sm:text-[1.75rem]">
         이번 달 살펴볼 변화 {changes.length}개
-      </h3>
+      </h2>
       <p className="num mt-1 max-w-prose text-sm text-muted">
         관심 원료 42개의 건강기능식품 신고를 최근 3개월({w.recentLabel})과 그 전 12개월({w.baseLabel}) 월평균으로 비교했어요.
         숫자는 해당 원료가 든 제품 수예요.
@@ -65,12 +65,12 @@ export default function MonthChanges({ changes }: { changes: Change[] }) {
                 href={c.href}
                 className="mt-4 inline-flex min-h-[40px] items-center justify-center rounded-lg border border-ink px-4 text-sm font-bold text-ink transition-colors hover:bg-ink hover:text-white"
               >
-                관련 제품과 방향 보기
+                어느 제품군에서 바뀌었나 보기
               </a>
             </li>
           );
         })}
       </ol>
-    </section>
+    </div>
   );
 }

@@ -169,7 +169,7 @@ async function loadChanges(): Promise<Change[]> {
     return {
       ...base,
       question: question(base),
-      href: `/trend/${encodeURIComponent(p.keyword)}?from=${w.baseFrom}&recent=${w.recentFrom}&to=${w.to}`,
+      href: `/trends/${encodeURIComponent(p.keyword)}?from=${w.baseFrom}&recent=${w.recentFrom}&to=${w.to}`,
     };
   };
   const upOk = (c: Change | null) => !!c && c.delta >= 1 && (c.pct == null || c.pct >= 25);

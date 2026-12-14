@@ -1,4 +1,5 @@
 import Link from "next/link";
+import SiteHeader, { SiteFooter } from "@/components/SiteHeader";
 import { currentWindow, productsFor, segmentize, type Window } from "@/lib/changes";
 import { canonicalIngredient } from "@/lib/ingredient-names";
 
@@ -14,7 +15,7 @@ function monthShift(base: string, n: number) {
 }
 
 export async function generateMetadata({ params }: { params: { keyword: string } }) {
-  return { title: `${decodeURIComponent(params.keyword)} 신고 변화 | 건기식분` };
+  return { title: `${decodeURIComponent(params.keyword)} 원료 상세 | 시장 동향 | 건기식분` };
 }
 
 /**
@@ -77,33 +78,22 @@ export default async function TrendPage({
   };
   // 기획 방향 분석: 같은 원료·제품군 조건, 콘셉트 비교가 가능하도록 최근 24개월 신고
   const analyzeFrom = monthShift(w.to, -23);
-  const analyzeHref = `/?${new URLSearchParams({
+  const analyzeHref = `/analyze?${new URLSearchParams({
     q: `${keyword}${segName ? ` ${segName}` : ""} 제품`,
     focus: keyword,
     ...(seg ? { seg } : {}),
     from: analyzeFrom,
-  }).toString()}#analyze`;
+  }).toString()}`;
 
   const total = sc.total;
   const up = total.delta >= 0;
 
   return (
     <div className="min-h-screen">
-      <header className="sticky top-0 z-40 border-b border-rule bg-paper/90 backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-4 px-5 sm:px-8">
-          <Link href="/" className="flex items-baseline gap-2">
-            <span className="text-[17px] font-extrabold tracking-[-0.02em]">건기식분</span>
-            <span className="hidden text-xs font-medium text-muted sm:inline">건강기능식품 분석 플랫폼</span>
-          </Link>
-          <Link href="/#trends" className="rounded-md px-2.5 py-1.5 text-sm font-semibold hover:bg-white">
-            시장 동향으로
-          </Link>
-        </div>
-      </header>
-
-      <main className="mx-auto max-w-5xl px-5 pb-24 pt-10 sm:px-8">
+      <SiteHeader active="trends" />
+      <main id="main" className="mx-auto max-w-5xl px-5 pb-24 pt-10 sm:px-8">
         <p className="text-sm text-muted">
-          <Link href="/#trends" className="underline underline-offset-4">시장 동향</Link> · 신고 변화
+          <Link href="/trends" className="underline underline-offset-4">시장 동향</Link> · 원료 상세
         </p>
         <h1 className="mt-1 text-[1.875rem] font-extrabold leading-tight tracking-[-0.03em] sm:text-[2.5rem]">
           {keyword}
@@ -268,6 +258,7 @@ export default async function TrendPage({
           </>
         )}
       </main>
+      <SiteFooter />
     </div>
   );
 }

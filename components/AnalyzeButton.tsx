@@ -1,27 +1,24 @@
-"use client";
+import Link from "next/link";
 
-import { ANALYZE_EVENT } from "./Analyzer";
-
-/** 동향 보드의 원료·기능성 이름. 누르면 위 분석기에서 바로 분석한다. */
-export default function AnalyzeButton({
-  query,
+/** 동향 화면의 원료·기능성 이름. 누르면 해당 상세(원료) 또는 기획 방향 분석(기능성)으로 이동한다. */
+export default function TermLink({
+  href,
+  title,
   children,
   className = "",
 }: {
-  query: string;
+  href: string;
+  title?: string;
   children: React.ReactNode;
   className?: string;
 }) {
   return (
-    <button
-      type="button"
-      title={`"${query}"로 분석하기`}
-      onClick={() =>
-        window.dispatchEvent(new CustomEvent(ANALYZE_EVENT, { detail: query }))
-      }
+    <Link
+      href={href}
+      title={title}
       className={`text-left font-semibold underline decoration-rule decoration-1 underline-offset-4 hover:text-pill hover:decoration-pill ${className}`}
     >
       {children}
-    </button>
+    </Link>
   );
 }
