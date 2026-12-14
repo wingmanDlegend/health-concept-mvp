@@ -5,11 +5,12 @@ import { getTrendsForPage } from "@/lib/trends";
 import { getChanges } from "@/lib/changes";
 import { getSuggestions, suggestionPeriod } from "@/lib/suggestions";
 import SuggestionCards from "@/components/SuggestionCards";
+import HomeTrends from "@/components/HomeTrends";
+import { getSignals } from "@/lib/market";
 
 export const dynamic = "force-dynamic";
 
 const fmt = (n: number) => n.toLocaleString("ko-KR");
-const f1 = (n: number) => (Math.round(n * 10) / 10).toLocaleString("ko-KR");
 
 
 /**
@@ -23,12 +24,12 @@ export default async function Home({ searchParams }: { searchParams?: Record<str
     redirect(`/analyze?${qs.toString()}`);
   }
 
-  const [{ version, trends }, changes, suggestions] = await Promise.all([
+  const [{ version, trends }, changes, suggestions, signals] = await Promise.all([
     getTrendsForPage().catch(() => ({ version: null, trends: null, stale: false })),
     getChanges().catch(() => []),
     getSuggestions().catch((e) => (console.error("[home] suggestions", e), [])),
+    getSignals().catch(() => []),
   ]);
-  const change = trends && trends.baseMonthlyAvg > 0 ? Math.round((trends.recentMonthlyAvg / trends.baseMonthlyAvg - 1) * 100) : null;
 
   return (
     <div className="min-h-screen">
@@ -93,60 +94,7 @@ export default async function Home({ searchParams }: { searchParams?: Record<str
             </dl>
           </section>
 
-          {/* 시장 동향 */}
-          <section aria-labelledby="home-trends" className="flex flex-col rounded-2xl border border-rule bg-white p-5 sm:p-7">
-            <div className="flex items-baseline justify-between gap-3">
-              <h2 id="home-trends" className="text-[1.5rem] font-extrabold tracking-[-0.02em]">
-                시장 동향
-              </h2>
-              {trends && (
-                <span className="num text-[13px] text-muted">{trends.recentLabel} 기준</span>
-              )}
-            </div>
-            <p className="mt-1.5 text-[15px] leading-relaxed text-muted">
-              어떤 원료와 기능성의 신고가 늘고 줄었는지, 소비자 검색과 업계 신고가 어긋나는 곳은 어디인지 매달 정리해요.
-            </p>
-            {trends && change != null && (
-              <p className="num mt-5 text-[15px]">
-                최근 3개월 월평균 <b>{fmt(trends.recentMonthlyAvg)}건</b> 신고
-                <span className="text-muted"> · 그 전 1년 대비 </span>
-                <b className={change >= 0 ? "text-pill" : "text-[#9a3b1d]"}>
-                  {change > 0 ? "+" : ""}
-                  {change}%
-                </b>
-              </p>
-            )}
-            {changes.length > 0 && (
-              <>
-                <p className="mt-5 text-[13px] font-bold text-muted">이번 달 살펴볼 변화</p>
-                <ol className="mt-1.5 divide-y divide-rule border-y border-rule md:grid md:grid-cols-3 md:divide-x md:divide-y-0">
-                  {changes.map((c) => (
-                    <li key={c.keyword} className="md:px-4 md:first:pl-0 md:last:pr-0">
-                      <Link href={c.href} className="group grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-3 py-3">
-                        <span className="min-w-0">
-                          <span className="font-bold group-hover:underline group-hover:underline-offset-4">{c.keyword}</span>
-                          <span className="num ml-2 text-[13px] text-muted">
-                            월 {f1(c.baseAvg)} → {f1(c.recentAvg)}건{c.driver ? ` · ${c.driver.name} 주도` : ""}
-                          </span>
-                        </span>
-                        <span className={`num text-[15px] font-extrabold ${c.delta >= 0 ? "text-pill" : "text-[#9a3b1d]"}`}>
-                          {c.pct == null ? (c.delta >= 0 ? "증가" : "감소") : `${c.pct > 0 ? "+" : ""}${c.pct}%`}
-                        </span>
-                      </Link>
-                    </li>
-                  ))}
-                </ol>
-              </>
-            )}
-            <div className="pt-6">
-              <Link
-                href="/trends"
-                className="inline-flex min-h-[48px] items-center rounded-lg border-2 border-ink px-5 text-[15px] font-bold transition-colors hover:bg-ink hover:text-white"
-              >
-                시장 동향 전체 보기
-              </Link>
-            </div>
-          </section>
+          <HomeTrends trends={trends} signals={signals} changes={changes} />
         </div>
       </main>
       <SiteFooter />
