@@ -1,6 +1,6 @@
 // 기능성 문구(주된기능성 원문)에서 짧은 기능성 분류 태그를 뽑는다.
 // 식약처 홈페이지의 분류 태그는 65% 제품에만 있고 오류도 많아, 공식 기능성 문구에서 직접 만든다.
-// 2026-12-14 기존 태그 31,885건과 대조: 혈행 99%, 간 99%, 피로 98%, 장 건강 94%, 눈 88% 일치(재현율).
+// 2026-12-14 기존 홈페이지 태그와 대조해 규칙을 맞췄다. 영양소 기능 문구는 태그로 세지 않는다.
 // 의존성 없는 순수 TS (Deno·Node 공용).
 
 const RULES: Array<[tag: string, re: RegExp]> = [
@@ -37,15 +37,18 @@ const RULES: Array<[tag: string, re: RegExp]> = [
 ];
 
 /**
- * 영양소 기능(예: "[비타민 E] 항산화 작용을 하여 … 필요")만 적힌 문단은 빼고,
- * "도움을 줄 수 있음·개선·감소·증진" 같은 기능성 원료 문단에서만 태그를 뽑는다.
+ * 기능성 문구를 마디로 나눠(대괄호 머리말·줄바꿈·①②·(1)·쉼표·마침표 기준),
+ * "도움을 줄 수 있음·개선·감소·증진"이 있는 마디에서만 태그를 뽑는다.
+ * 영양소 기능("뼈의 형성과 유지에 필요", "근육 기능 유지에 필요")은 "필요"로 끝나 제외된다.
+ * 가운뎃점(·･)은 "유해균 억제·배변활동 원활에 도움"처럼 한 주장 안에서 쓰여 나누지 않는다.
  */
 export function deriveFunctionTags(text: string | null | undefined): string[] {
   if (!text) return [];
-  const claims = text
-    .split("[")
-    .filter((seg) => /도움|개선|감소|증진/.test(seg))
-    .join(" ");
-  if (!claims) return [];
+  const clauses = text
+    .split(/[\[\]\n\r,;.]|[①-⑳]|\(\d{1,2}\)|\s\d{1,2}[.)]/)
+    .map((c) => c.trim())
+    .filter((c) => /도움|개선|감소|증진/.test(c) && !/필요\s*(함|하다)?\s*$/.test(c));
+  if (clauses.length === 0) return [];
+  const claims = clauses.join(" ");
   return RULES.filter(([, re]) => re.test(claims)).map(([tag]) => tag);
 }

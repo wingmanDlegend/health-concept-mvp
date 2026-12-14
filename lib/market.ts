@@ -112,13 +112,18 @@ async function loadStandards(): Promise<Record<string, Standard>> {
   }
   return map;
 }
-export const getStandards = unstable_cache(loadStandards, ["standards-v1"], { revalidate: 86400 });
+export const getStandards = unstable_cache(loadStandards, ["standards-v2"], { revalidate: 86400 });
 
 export function findStandard(map: Record<string, Standard>, ingredient: string): Standard | null {
   return map[compact(canonicalIngredient(ingredient))] ?? null;
 }
 
-export function formatStandard(s: Standard): string | null {
+export function formatStandard(raw: Standard): string | null {
+  // 0.003~0.01mg 처럼 읽기 어려운 값은 μg 로 바꿔 보여 준다
+  const small = raw.unit === "mg" && (raw.high ?? raw.low ?? 1) < 0.1;
+  const s = small
+    ? { ...raw, unit: "μg", low: raw.low == null ? null : raw.low * 1000, high: raw.high == null ? null : raw.high * 1000 }
+    : raw;
   const fmt = (n: number) => n.toLocaleString("ko-KR", { maximumFractionDigits: 3 });
   if (s.low != null && s.high != null && s.high > 0 && Math.abs(s.high - s.low) > 1e-9) {
     return `1일 ${fmt(s.low)}~${fmt(s.high)}${s.unit}`;
