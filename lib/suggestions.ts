@@ -30,6 +30,15 @@ export type Suggestion = {
 };
 
 const SHAPE_WORD: Record<string, string> = { 분말: "분말", 정: "정제", 캡슐: "캡슐", 젤리: "젤리", 액상: "액상", 환: "환" };
+/** 받침에 맞는 을/를 (영문·숫자로 끝나는 이름도 읽는 소리로 판단) */
+function eul(word: string): string {
+  const last = word.trim().slice(-1);
+  const code = last.charCodeAt(0);
+  if (code >= 0xac00 && code <= 0xd7a3) return (code - 0xac00) % 28 ? "을" : "를";
+  const digitBatchim: Record<string, boolean> = { "0": true, "1": true, "2": false, "3": true, "4": false, "5": false, "6": true, "7": true, "8": true, "9": false };
+  if (last in digitBatchim) return digitBatchim[last] ? "을" : "를";
+  return /[lmnr]/i.test(last) ? "을" : "를";
+}
 const f1 = (n: number) => (Math.round(n * 10) / 10).toLocaleString("ko-KR");
 
 type Pick = {
@@ -145,7 +154,7 @@ async function phrase(picks: Pick[]): Promise<Words[] | null> {
 - common_form, common_function_claim이 있으면 반영합니다. 없는 효능을 지어내지 않고, 식약처 기능성 표현을 넘는 말(치료, 예방 등)을 쓰지 않습니다.
 - target은 그 기능성을 찾을 법한 고객을 12자 안팎으로 (예: "잠이 얕은 30~40대 직장인"). 확실하지 않으면 null.
 - benefit은 고객이 얻는 것을 식약처 기능성 표현 범위에서 15자 안팎으로 (예: "근육·신경 기능 유지").
-- pitch는 이 제품이 어떤 제품인지 상품기획자에게 설명하는 1~2문장, 70자 이내. 누가, 언제·어떻게 먹는지, 구성의 특징을 담습니다. 판매량·인기·효과 크기를 지어내지 않습니다.
+- pitch는 이 제품이 어떤 제품인지 상품기획자에게 설명하는 1~2문장, 70자 이내, "~예요/~이에요"로 끝나는 말투. 누가, 언제·어떻게 먹는지, 구성의 특징을 담습니다. 판매량·인기·효과 크기를 지어내지 않고, 효능은 식약처 기능성 표현("~에 도움을 줄 수 있음") 범위로만 씁니다.
 - 함께 쓰는 원료가 같은 원료의 다른 표기(예: 단백질과 분리대두단백)면 하나만 씁니다.
 - concept은 "[기능 또는 고객]을 위한 [원료] [함께 쓰는 원료가 있으면 '과/와 함께'] [제형]" 꼴의 28자 이내 명사구로 씁니다.
   좋은 예: "운동 수행을 돕는 크레아틴 단일 분말", "근육 이완을 위한 마그네슘·비타민B6 액상", "콜레스테롤 관리를 위한 분리대두단백 분말"
@@ -245,7 +254,7 @@ async function load(): Promise<Suggestion[]> {
       p.seg === "single"
         ? "늘어난 신고는 주로 이 원료 하나만 넣은 단일형이에요."
         : p.seg === "complex" && p.companion
-          ? `늘어난 신고는 주로 ${p.companion}을(를) 함께 넣은 복합형이에요.`
+          ? `늘어난 신고는 주로 ${p.companion}${eul(p.companion)} 함께 넣은 복합형이에요.`
           : "";
     const tail =
       p.signal === "수요가 공급보다 빠름" && (sp ?? 0) < 0
@@ -290,7 +299,7 @@ async function load(): Promise<Suggestion[]> {
 
 /** 자료가 하루 한두 번 바뀌므로 6시간 캐시. 달이 바뀌면 새로 만든다. */
 export function getSuggestions(): Promise<Suggestion[]> {
-  return unstable_cache(load, ["suggestions-v4", currentWindow().to], { revalidate: 21600 })();
+  return unstable_cache(load, ["suggestions-v5", currentWindow().to], { revalidate: 21600 })();
 }
 
 export function suggestionPeriod(): string {
