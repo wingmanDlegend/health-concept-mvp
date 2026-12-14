@@ -3,13 +3,14 @@ import { redirect } from "next/navigation";
 import SiteHeader, { SiteFooter } from "@/components/SiteHeader";
 import { getTrendsForPage } from "@/lib/trends";
 import { getChanges } from "@/lib/changes";
+import { getSuggestions, suggestionPeriod } from "@/lib/suggestions";
+import SuggestionCards from "@/components/SuggestionCards";
 
 export const dynamic = "force-dynamic";
 
 const fmt = (n: number) => n.toLocaleString("ko-KR");
 const f1 = (n: number) => (Math.round(n * 10) / 10).toLocaleString("ko-KR");
 
-const EXAMPLES = ["여성 갱년기 호르몬 밸런스 제품", "눈 건강을 챙기고 싶은 40대 직장인용 영양제", "수험생 집중력·피로 개선"];
 
 /**
  * 처음 화면: 두 메뉴(기획 방향 분석 · 시장 동향)로 들어가는 입구.
@@ -22,9 +23,10 @@ export default async function Home({ searchParams }: { searchParams?: Record<str
     redirect(`/analyze?${qs.toString()}`);
   }
 
-  const [{ version, trends }, changes] = await Promise.all([
+  const [{ version, trends }, changes, suggestions] = await Promise.all([
     getTrendsForPage().catch(() => ({ version: null, trends: null, stale: false })),
     getChanges().catch(() => []),
+    getSuggestions().catch((e) => (console.error("[home] suggestions", e), [])),
   ]);
   const change = trends && trends.baseMonthlyAvg > 0 ? Math.round((trends.recentMonthlyAvg / trends.baseMonthlyAvg - 1) * 100) : null;
 
@@ -63,7 +65,7 @@ export default async function Home({ searchParams }: { searchParams?: Record<str
                   name="q"
                   required
                   maxLength={200}
-                  placeholder="예: 여성 갱년기 호르몬 밸런스 제품"
+                  placeholder="예: 여성 갱년기 건강을 위한 회화나무 정제"
                   className="min-h-[48px] min-w-0 flex-1 rounded-lg border border-[#b9c4be] bg-paper/40 px-3.5 text-[16px] outline-none placeholder:text-[#8f9b95] focus:border-pill focus:bg-white"
                 />
                 <button
@@ -74,18 +76,9 @@ export default async function Home({ searchParams }: { searchParams?: Record<str
                 </button>
               </div>
             </form>
-            <ul className="mt-4 flex flex-wrap gap-2" aria-label="예시 아이디어">
-              {EXAMPLES.map((ex) => (
-                <li key={ex}>
-                  <Link
-                    href={`/analyze?q=${encodeURIComponent(ex)}`}
-                    className="inline-flex min-h-[36px] items-center rounded-full border border-rule px-3 text-[13.5px] font-semibold hover:border-ink"
-                  >
-                    {ex}
-                  </Link>
-                </li>
-              ))}
-            </ul>
+            <div className="mt-6">
+              <SuggestionCards items={suggestions} period={suggestionPeriod()} />
+            </div>
             <dl className="mt-6 grid grid-cols-1 gap-3 border-t border-rule pt-5 text-[13px] sm:grid-cols-3 sm:gap-6">
               {[
                 ["분석 범위", "대상·기능성·조건을 나눠 직접 경쟁군 확정"],

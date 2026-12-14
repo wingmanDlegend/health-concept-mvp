@@ -1,0 +1,213 @@
+import Anthropic from "@anthropic-ai/sdk";
+import { unstable_cache } from "next/cache";
+import { getSignals, type Signal } from "./market";
+import { currentWindow, productsFor, segmentize } from "./changes";
+import { canonicalIngredient } from "./ingredient-names";
+
+/**
+ * 기획 방향 예시: 최근 시장 동향에서 소비자 검색과 업계 신고가 함께(또는 검색이 먼저) 늘어난 원료를 골라,
+ * 그 원료의 신고 증가를 이끈 제품군(단일형·복합형, 제형, 기능성)을 바탕으로 제품 콘셉트 한 줄을 만든다.
+ *
+ * 근거는 검색 추이와 신고 수뿐이다. 판매·구매 반응은 없으므로 "성공 가능성"이 아니라
+ * "최근 성장 신호가 있는 방향"으로만 소개한다.
+ */
+
+export type Suggestion = {
+  keyword: string;
+  concept: string; // 제품 콘셉트 한 줄 (분석 입력값으로 쓴다)
+  target: string | null;
+  signal: "수요가 공급보다 빠름" | "수요·공급 동반 성장" | "신고 급증";
+  basis: string[]; // 사실 근거
+  seg: "single" | "complex" | null;
+  href: string;
+  source: "ai" | "rule";
+};
+
+const SHAPE_WORD: Record<string, string> = { 분말: "분말", 정: "정제", 캡슐: "캡슐", 젤리: "젤리", 액상: "액상", 환: "환" };
+const f1 = (n: number) => (Math.round(n * 10) / 10).toLocaleString("ko-KR");
+
+type Pick = {
+  s: Signal;
+  signal: Suggestion["signal"];
+  baseAvg: number;
+  recentAvg: number;
+  recentN: number;
+  supplyPct: number | null;
+  driver: string | null;
+  seg: Suggestion["seg"];
+  shape: string | null;
+  companion: string | null;
+  tag: string | null;
+};
+
+async function detail(s: Signal): Promise<Pick | null> {
+  const w = currentWindow();
+  const rows = (await productsFor(s.keyword, w.baseFrom)).filter((r) => r.api_listed !== false);
+  if (rows.length < 3) return null;
+  const seg = segmentize(rows, w, s.keyword);
+  const t = seg.total;
+  const supplyPct = t.baseAvg >= 1 ? Math.round((t.recentAvg / t.baseAvg - 1) * 100) : null;
+  const demand = s.demandPct ?? 0;
+  // 성장 신호: 검색이 늘었거나(10% 이상), 신고가 크게 늘면서 검색이 줄지 않은 경우
+  let signal: Suggestion["signal"] | null = null;
+  if (demand >= 10 && (supplyPct ?? 0) >= 10) signal = "수요·공급 동반 성장";
+  else if (demand >= 10) signal = "수요가 공급보다 빠름";
+  else if (demand >= 0 && (supplyPct ?? 0) >= 40 && t.recentN >= 6) signal = "신고 급증";
+  if (!signal) return null;
+
+  const recent = rows.filter(seg.inRecent);
+  const pool = recent.length >= 5 ? recent : rows;
+  // 제품군: 증가를 이끈 쪽이 최근 신고의 60% 이상이면 그 제품군으로 좁힌다
+  const driver = seg.driver;
+  const driverShare = driver && t.recentN ? driver.recentN / t.recentN : 0;
+  const segKey = driver && driver.delta > 0 && driverShare >= 0.6 ? (driver.name === "단일형" ? "single" : "complex") : null;
+  const scoped = segKey ? pool.filter((r) => seg.kind(r) === (segKey === "single" ? "단일형" : "복합형")) : pool;
+
+  const top = (vals: (string | null | undefined)[]) => {
+    const m = new Map<string, number>();
+    for (const v of vals) if (v) m.set(v, (m.get(v) ?? 0) + 1);
+    const best = [...m.entries()].sort((a, b) => b[1] - a[1])[0];
+    return best && best[1] / Math.max(vals.length, 1) >= 0.4 ? best[0] : null;
+  };
+  const shape = top(scoped.map((r) => r.product_shape));
+  const tag = top(scoped.flatMap((r) => (r.functionality ?? "").split(",").map((x) => x.trim()).filter(Boolean).slice(0, 1)));
+  const kw = canonicalIngredient(s.keyword);
+  const companion =
+    segKey === "single"
+      ? null
+      : top(scoped.map((r) => (r.functional_ingredients ?? []).map(canonicalIngredient).find((i) => i && i !== kw && !i.includes(s.keyword)) ?? null));
+
+  return {
+    s,
+    signal,
+    baseAvg: t.baseAvg,
+    recentAvg: t.recentAvg,
+    recentN: t.recentN,
+    supplyPct,
+    driver: driver?.name ?? null,
+    seg: segKey,
+    shape,
+    companion,
+    tag,
+  };
+}
+
+function ruleConcept(p: Pick): string {
+  const parts = [
+    p.tag ? `${p.tag}을 위한` : null,
+    p.s.keyword,
+    p.seg === "single" ? "단일" : p.companion ? `+ ${p.companion}` : null,
+    p.shape ? SHAPE_WORD[p.shape] ?? p.shape : null,
+    "제품",
+  ];
+  return parts.filter(Boolean).join(" ").replace(/\s+/g, " ");
+}
+
+async function phrase(picks: Pick[]): Promise<{ concept: string; target: string | null }[] | null> {
+  const apiKey = process.env.ANTHROPIC_API_KEY;
+  if (!apiKey) return null;
+  const client = new Anthropic({ apiKey });
+  const facts = picks.map((p, i) => ({
+    i,
+    ingredient: p.s.keyword,
+    segment: p.seg === "single" ? "단일 원료 제품" : p.seg === "complex" ? "복합 원료 제품" : "구분 없음",
+    common_companion: p.companion,
+    common_form: p.shape,
+    common_function_claim: p.tag,
+  }));
+  const system = `건강기능식품 상품기획자가 바로 분석해 볼 제품 콘셉트를 한 줄씩 씁니다.
+규칙:
+- 주어진 원료(ingredient)를 반드시 그대로 넣습니다.
+- segment가 단일 원료면 다른 기능성 원료를 더하지 않습니다. common_companion이 있을 때만 그 원료를 함께 씁니다.
+- common_form, common_function_claim이 있으면 반영합니다. 없는 효능을 지어내지 않고, 식약처 기능성 표현을 넘는 말(치료, 예방 등)을 쓰지 않습니다.
+- target은 그 기능성을 찾을 법한 고객을 10자 안팎으로. 확실하지 않으면 null.
+- concept은 28자 이내, 명사형으로 끝냅니다. 예: "운동하는 직장인을 위한 크레아틴 단일 정제"
+- answer 도구로 제출합니다.`;
+  try {
+    const res = await client.messages.create({
+      model: process.env.ANTHROPIC_FAST_MODEL ?? "claude-haiku-4-5",
+      max_tokens: 800,
+      system,
+      tools: [
+        {
+          name: "answer",
+          description: "콘셉트 목록 제출",
+          input_schema: {
+            type: "object",
+            properties: {
+              items: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: { i: { type: "integer" }, concept: { type: "string" }, target: { type: ["string", "null"] } },
+                  required: ["i", "concept"],
+                },
+              },
+            },
+            required: ["items"],
+          },
+        },
+      ],
+      tool_choice: { type: "tool", name: "answer" },
+      messages: [{ role: "user", content: JSON.stringify(facts) }],
+    });
+    const block = res.content.find((c) => c.type === "tool_use");
+    const items: any[] = block && block.type === "tool_use" ? ((block.input as any).items ?? []) : [];
+    return picks.map((p, i) => {
+      const it = items.find((x) => x?.i === i);
+      const concept = typeof it?.concept === "string" ? it.concept.trim().slice(0, 40) : "";
+      const ok = concept && concept.replace(/\s/g, "").includes(p.s.keyword.replace(/\s/g, ""));
+      return {
+        concept: ok ? concept : ruleConcept(p),
+        target: ok && typeof it?.target === "string" ? it.target.trim().slice(0, 20) : null,
+      };
+    });
+  } catch (e) {
+    console.error("[suggestions] 문장 만들기 실패", e);
+    return null;
+  }
+}
+
+async function load(): Promise<Suggestion[]> {
+  const signals = await getSignals();
+  const score = (s: Signal) => (s.demandPct ?? -100) + Math.min(s.hfPct ?? 0, 200) * 0.5;
+  const candidates = signals
+    .filter((s) => s.status !== "overheated" && s.status !== "cooling" && s.demandPct != null && s.demandPct >= 0)
+    .filter((s) => s.hfRecent >= 1)
+    .sort((a, b) => score(b) - score(a))
+    .slice(0, 8);
+  const picks = (await Promise.all(candidates.map((s) => detail(s).catch(() => null)))).filter((p): p is Pick => !!p).slice(0, 4);
+  if (picks.length === 0) return [];
+  const ai = await phrase(picks);
+  const words = ai ?? picks.map((p) => ({ concept: ruleConcept(p), target: null }));
+  return picks.map((p, i) => {
+    const { concept, target } = words[i];
+    const qs = new URLSearchParams({ q: concept, focus: p.s.keyword });
+    if (p.seg) qs.set("seg", p.seg);
+    const basis = [
+      `'${p.s.keyword}' 검색 ${p.s.demandPct! > 0 ? "+" : ""}${p.s.demandPct}%`,
+      `신고 월 ${f1(p.baseAvg)} → ${f1(p.recentAvg)}건${p.supplyPct != null ? ` (${p.supplyPct > 0 ? "+" : ""}${p.supplyPct}%)` : ""}`,
+      p.seg && p.driver ? `${p.driver} 주도` : null,
+    ].filter(Boolean) as string[];
+    return {
+      keyword: p.s.keyword,
+      concept,
+      target,
+      signal: p.signal,
+      basis,
+      seg: p.seg,
+      href: `/analyze?${qs.toString()}`,
+      source: ai ? "ai" : "rule",
+    };
+  });
+}
+
+/** 자료가 하루 한두 번 바뀌므로 6시간 캐시. 달이 바뀌면 새로 만든다. */
+export function getSuggestions(): Promise<Suggestion[]> {
+  return unstable_cache(load, ["suggestions-v1", currentWindow().to], { revalidate: 21600 })();
+}
+
+export function suggestionPeriod(): string {
+  const w = currentWindow();
+  return `최근 3개월(${w.recentLabel})과 그 전 12개월 비교`;
+}

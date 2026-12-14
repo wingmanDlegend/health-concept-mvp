@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Analyzer from "@/components/Analyzer";
 import SiteHeader, { SiteFooter } from "@/components/SiteHeader";
-import { getTrendsForPage } from "@/lib/trends";
+import { getSuggestions, suggestionPeriod } from "@/lib/suggestions";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "기획 방향 분석 | 건기식분" };
@@ -11,7 +11,7 @@ export default async function AnalyzePage({
 }: {
   searchParams?: { q?: string; focus?: string; seg?: string; from?: string };
 }) {
-  const { trends } = await getTrendsForPage().catch(() => ({ trends: null }));
+  const suggestions = await getSuggestions().catch((e) => (console.error("[analyze] suggestions", e), []));
   const q = typeof searchParams?.q === "string" ? searchParams.q.slice(0, 200) : "";
   const carried = {
     focus: typeof searchParams?.focus === "string" ? searchParams.focus.slice(0, 30) : undefined,
@@ -25,7 +25,8 @@ export default async function AnalyzePage({
         <Analyzer
           initialQuery={q}
           initialCarried={carried.focus || carried.seg || carried.from ? carried : null}
-          trending={trends?.risingNutrients.slice(0, 4).map((c) => c.name) ?? []}
+          suggestions={suggestions}
+          suggestionPeriod={suggestionPeriod()}
         />
       </main>
       <SiteFooter />

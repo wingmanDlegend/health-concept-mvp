@@ -3,27 +3,25 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Analysis } from "@/lib/competition";
 import ConceptResult from "./ConceptResult";
+import SuggestionCards from "./SuggestionCards";
+import type { Suggestion } from "@/lib/suggestions";
 
 type Carried = { focus?: string; seg?: string; from?: string };
 
 const MAX_LEN = 200;
-const EXAMPLES = [
-  "눈 건강을 챙기고 싶은 40대 직장인용 종합 영양제",
-  "수험생을 위한 집중력 & 피로개선 기능성",
-  "여성 갱년기 호르몬 밸런스 지원",
-  "운동 수행 능력 향상 + 근육 회복",
-];
 
 
 /** 다른 곳(시장 동향 등)에서 이 이벤트를 보내면 해당 컨셉으로 바로 분석한다. */
 export const ANALYZE_EVENT = "analyze-concept";
 
 export default function Analyzer({
-  trending = [],
+  suggestions = [],
+  suggestionPeriod = "",
   initialQuery = "",
   initialCarried = null,
 }: {
-  trending?: string[];
+  suggestions?: Suggestion[];
+  suggestionPeriod?: string;
   initialQuery?: string;
   initialCarried?: Carried | null;
 }) {
@@ -185,7 +183,7 @@ export default function Analyzer({
                 submit(concept);
               }
             }}
-            placeholder="예: 눈 건강을 챙기고 싶은 40대 직장인용 종합 영양제"
+            placeholder="예: 여성 갱년기 건강을 위한 회화나무 정제"
             rows={3}
             className="mt-3 block w-full resize-y rounded-lg border border-[#b9c4be] bg-paper/40 px-3.5 py-3 text-[17px] leading-relaxed text-ink outline-none transition-colors placeholder:text-[#8f9b95] focus:border-pill focus:bg-white focus-visible:outline-none sm:text-lg"
           />
@@ -212,24 +210,16 @@ export default function Analyzer({
           </div>
         </form>
 
-        <div className="mt-5 space-y-4">
-          <ChipRow label="예시 컨셉으로 채우기">
-            {EXAMPLES.map((ex) => (
-              <Chip key={ex} onClick={() => { setConcept(ex); inputRef.current?.focus(); }}>
-                {ex}
-              </Chip>
-            ))}
-          </ChipRow>
-          {trending.length > 0 && (
-            <ChipRow label="신고가 늘어난 원료로 바로 분석">
-              {trending.map((t) => (
-                <Chip key={t} tone="accent" disabled={loading} onClick={() => submit(t)}>
-                  {t}
-                </Chip>
-              ))}
-            </ChipRow>
-          )}
-        </div>
+        {suggestions.length > 0 && (
+          <div className="mt-6">
+            <SuggestionCards
+              items={suggestions}
+              period={suggestionPeriod}
+              disabled={loading}
+              onPick={(sg) => submit(sg.concept, { focus: sg.keyword, ...(sg.seg ? { seg: sg.seg } : {}) })}
+            />
+          </div>
+        )}
       </section>
 
       <div ref={outputRef} className="scroll-mt-20" aria-live="polite">
