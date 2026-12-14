@@ -240,11 +240,25 @@ async function retrieve(scope: Scope, fromDate: string | null): Promise<Product[
     for (const t of scope.definingTerms) if (esc(t).length >= 3) ors.push(`search_text.ilike.%${esc(t)}%`);
   }
   if (ors.length === 0) return [];
-  return fetchPaged((from, to) => {
-    let q = supabase.from("health_foods").select(COLS).or(ors.join(","));
+  // 1단계: 가벼운 id 목록만 최근 순으로 (무거운 글 컬럼을 정렬에 끌고 가지 않게)
+  const idRows = await fetchPaged((from, to) => {
+    let q = supabase.from("health_foods").select("id").or(ors.join(","));
     if (fromDate) q = q.gte("registered_at", fromDate);
     return q.order("registered_at", { ascending: false, nullsFirst: false }).range(from, to);
   }, MAX_RETRIEVE);
+  const ids = (idRows as unknown as { id: number }[]).map((r) => r.id);
+  // 2단계: 상세는 id로 나눠 가져온다
+  const chunks: number[][] = [];
+  for (let i = 0; i < ids.length; i += 250) chunks.push(ids.slice(i, i + 250));
+  const parts = await Promise.all(
+    chunks.map(async (c) => {
+      const { data, error } = await supabase.from("health_foods").select(COLS).in("id", c);
+      if (error) throw error;
+      return (data ?? []) as unknown as Product[];
+    })
+  );
+  const order = new Map(ids.map((id, i) => [id, i]));
+  return parts.flat().sort((x, y) => (order.get(x.id) ?? 0) - (order.get(y.id) ?? 0));
 }
 
 async function countSearchResults(scope: Scope): Promise<number> {
@@ -419,7 +433,7 @@ export async function analyzeIdea(
 
   // 콘셉트
   const focusNames = scope.ingredientFocus.map((f) => canonicalIngredient(f));
-  const { concepts, unclassified } = buildConcepts(direct, ingSets, allLifts, focusNames, N, lastComplete, scope, standards);
+  const { concepts, unclassified } = buildConcepts(direct, ingSets, allLifts, focusNames, N, lastComplete, scope, standards, exSegment);
 
   const excluded = [
     {
@@ -490,7 +504,8 @@ function buildConcepts(
   N: number,
   lastComplete: string,
   scope: Scope,
-  standards: Record<string, Standard>
+  standards: Record<string, Standard>,
+  segmentPool: Product[]
 ): { concepts: Concept[]; unclassified: number } {
   if (N === 0) return { concepts: [], unclassified: 0 };
   const minSize = Math.max(5, Math.ceil(N * 0.05));
@@ -541,7 +556,7 @@ function buildConcepts(
   const kept = groups.slice(0, 4);
   const classified = new Set(kept.flatMap((g) => g.members.map((p) => p.id)));
   const indicators = learnIndicators(direct, ingSets);
-  const concepts = kept.map((g, i) => describe(g, `c${i + 1}`, direct, ingSets, lifts, N, lastComplete, scope, standards, indicators));
+  const concepts = kept.map((g, i) => describe(g, `c${i + 1}`, direct, ingSets, lifts, N, lastComplete, scope, standards, indicators, segmentPool));
   return { concepts, unclassified: N - classified.size };
 }
 
@@ -555,7 +570,8 @@ function describe(
   lastComplete: string,
   scope: Scope,
   standards: Record<string, Standard>,
-  indicators: Map<string, string>
+  indicators: Map<string, string>,
+  segmentPool: Product[]
 ): Concept {
   const M = g.members;
   const n = M.length;
@@ -681,11 +697,15 @@ function describe(
   }
   if (g.variant === "single") {
     // 복합형 시장성이 관측되지 않았다면 보조 성분 추가를 권하지 않는다
-    const complexRecent = direct.filter(
-      (p) => ingSets.get(p.id)!.includes(sig) && ingSets.get(p.id)!.length > 1 && monthKey(p.registered_at) >= from12
-    ).length;
-    const complexPrev = direct.filter(
-      (p) => ingSets.get(p.id)!.includes(sig) && ingSets.get(p.id)!.length > 1 && monthKey(p.registered_at) >= from24 && monthKey(p.registered_at) < from12
+    // 단일형만 보기로 걸러 낸 복합형도 포함해 센다
+    const pool = [...direct, ...segmentPool];
+    const isComplexWithSig = (p: Product) => {
+      const s = ingredientsOf(p);
+      return s.includes(sig) && s.length > 1;
+    };
+    const complexRecent = pool.filter((p) => isComplexWithSig(p) && monthKey(p.registered_at) >= from12).length;
+    const complexPrev = pool.filter(
+      (p) => isComplexWithSig(p) && monthKey(p.registered_at) >= from24 && monthKey(p.registered_at) < from12
     ).length;
     differentiation.push(
       complexRecent > complexPrev * 1.2 && complexRecent - complexPrev >= 3
