@@ -33,7 +33,8 @@ const RULES = `규칙:
 - 주어진 사실(facts)에 있는 숫자와 이름만 씁니다. 사실에 없는 판매량, 매출, 리뷰, 평점, 가격, 성공 확률, 순위를 만들지 않습니다.
 - 판매·구매 반응 자료가 없다는 점을 숨기지 않습니다.
 - 의학적 효능을 단정하지 않고, 식약처 기능성 표현 범위를 넘는 주장을 하지 않습니다.
-- 한국어로, 상품기획자가 바로 쓸 수 있게 짧고 구체적으로 씁니다. 각 항목 1~2문장.
+- 한국어로, 상품기획자가 바로 쓸 수 있게 짧고 구체적으로 씁니다. 각 항목 1~2문장, 120자 이내.
+- 콘셉트는 c1 같은 내부 번호가 아니라 이름(label)으로 부릅니다.
 - 결과는 answer 도구로 제출합니다.`;
 
 /**
@@ -67,6 +68,11 @@ const str = { type: "string" };
 const NARRATIVE_SCHEMA = {
   type: "object",
   properties: {
+    decision: {
+      type: "object",
+      properties: { why_now: str, counter: str, change_if: str },
+      required: ["why_now", "counter", "change_if"],
+    },
     concepts: {
       type: "array",
       items: {
@@ -75,13 +81,8 @@ const NARRATIVE_SCHEMA = {
         required: ["id", "one_liner", "customer", "buy_reason", "differentiation", "change_spec"],
       },
     },
-    decision: {
-      type: "object",
-      properties: { why_now: str, counter: str, change_if: str },
-      required: ["why_now", "counter", "change_if"],
-    },
   },
-  required: ["concepts", "decision"],
+  required: ["decision", "concepts"],
 };
 const PLAN_SCHEMA = {
   type: "object",
@@ -97,6 +98,13 @@ const PLAN_SCHEMA = {
   required: ["target", "concept", "competitor", "switch_reason", "specs", "price_basis", "first_test"],
 };
 
+const safeParse = (t: string) => {
+  try {
+    return JSON.parse(t);
+  } catch {
+    return null;
+  }
+};
 const s = (v: unknown, max = 220) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 
 export async function writeNarrative(facts: any): Promise<Narrative | null> {
@@ -105,7 +113,7 @@ ${RULES}
 출력 형식:
 {"concepts":[{"id":"c1","one_liner":"제품 콘셉트 한 문장","customer":"주요 고객","buy_reason":"구매 이유(가설임을 전제로)","differentiation":"차별화 후보 중 가장 유력한 것 하나와 이유","change_spec":"직접 경쟁 품목 대비 바꿀 만한 사양"}],
  "decision":{"why_now":"우선 콘셉트를 먼저 볼 이유","counter":"가장 강한 반대 근거","change_if":"추천을 바꿀 조건"}}`;
-  const out = await callJson(system, `facts:\n${JSON.stringify(facts)}`, 2000, NARRATIVE_SCHEMA);
+  const out = await callJson(system, `facts:\n${JSON.stringify(facts)}`, 4000, NARRATIVE_SCHEMA);
   if (!out) return null;
   return {
     concepts: (Array.isArray(out.concepts) ? out.concepts : []).slice(0, 4).map((c: any) => ({
@@ -116,7 +124,7 @@ ${RULES}
       differentiation: s(c?.differentiation, 300),
       changeSpec: s(c?.change_spec, 300),
     })),
-    decision: out.decision
+    decision: (out.decision = typeof out.decision === "string" ? safeParse(out.decision) : out.decision)
       ? { whyNow: s(out.decision.why_now, 400), counter: s(out.decision.counter, 400), changeIf: s(out.decision.change_if, 400) }
       : null,
   };

@@ -811,7 +811,7 @@ function CharacteristicSection({ data }: { data: Analysis }) {
       <SectionHead
         id="char-h"
         title="이 시장에서 특히 많이 쓰는 원료와 조합"
-        note="직접 경쟁군에서 쓰는 비율을 시장 전체 비율과 비교했어요. 배수가 클수록 이 고객군에 특화된 원료예요."
+        note="원료는 직접 경쟁군에서 쓰는 비율을 시장 전체 비율과 비교했어요. 배수가 클수록 이 고객군에 특화된 원료예요. 조합은 이 시장 안에서 두 원료가 따로 쓰일 때 기대되는 수보다 얼마나 자주 함께 쓰이는지예요."
       />
       <div className="mt-4 grid gap-8 lg:grid-cols-2">
         <table className="w-full border-collapse text-[14px]">
@@ -844,7 +844,7 @@ function CharacteristicSection({ data }: { data: Analysis }) {
               <tr className="border-b border-ink text-left text-[12.5px] text-muted">
                 <th className="py-2 pr-2 font-bold">함께 쓰는 조합</th>
                 <th className="py-2 pr-2 font-bold">직접 경쟁군</th>
-                <th className="py-2 font-bold">시장에서 우연히 겹칠 때보다</th>
+                <th className="py-2 font-bold">이 시장에서 우연히 겹칠 때보다</th>
               </tr>
             </thead>
             <tbody>

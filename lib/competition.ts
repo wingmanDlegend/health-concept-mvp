@@ -378,7 +378,8 @@ export async function analyzeIdea(
       let n = 0;
       for (const s of ingSets.values()) if (s.includes(a) && s.includes(b)) n++;
       if (n < Math.max(3, N * 0.05)) continue;
-      const expected = N * ((baseline.counts[a] ?? 0) / T) * ((baseline.counts[b] ?? 0) / T);
+      // 이 시장 안에서 두 원료가 서로 상관없이 쓰일 때 기대되는 동시 사용 수와 비교
+      const expected = N * ((count.get(a) ?? 0) / N) * ((count.get(b) ?? 0) / N);
       pairs.push({ a, b, inGroup: { n, of: N }, expectedRatio: expected > 0 ? Math.round((n / expected) * 10) / 10 : 0 });
     }
   pairs.sort((x, y) => y.expectedRatio * Math.sqrt(y.inGroup.n) - x.expectedRatio * Math.sqrt(x.inGroup.n));
@@ -391,7 +392,7 @@ export async function analyzeIdea(
     const seen = new Set<string>();
     for (const c of (p.functionality_details ?? "").split(/[\[\]\n\r①-⑳]|\(\d{1,2}\)/)) {
       const t = c
-        .split(/\s*:\s*/)[0]
+        .split(/\s*:\s*|\s*\(영문\)/)[0]
         .replace(/\s+/g, " ")
         .replace(/^[\s\d.)-]+/, "")
         .replace(/^\((국문|[가-하])\)\s*/, "")
@@ -833,7 +834,7 @@ export function decide(a: Analysis): Decision[] {
         ? `콘셉트 검색어(${c.demand.keywords.join(", ")}): ${c.demand.pct == null ? "검색량이 적어 추세를 판단하기 어려움" : `최근 3개월이 그 전 12개월보다 ${c.demand.pct > 0 ? "+" : ""}${c.demand.pct}%`}`
         : `콘셉트 전용 검색어로 관측된 수요 없음${c.demand ? ` (원료 일반 검색 ${c.demand.pct ?? "–"}%는 고객 수요로 쓰지 않음)` : ""}`,
       `분류 제품 ${c.size.n}개 · 근거 수준 ${c.evidence}`,
-      crowded ? `최근 12개월 신고가 ${c.supply.last12}건으로 경쟁이 붐벼요.` : `최근 12개월 신고 ${c.supply.last12}건`,
+      ...(crowded ? [`최근 12개월 신고가 ${c.supply.last12}건으로 경쟁이 붐벼요.`] : []),
       "구매 성과: 판매·리뷰 자료가 연결되지 않아 미확인"
     );
     let next: Decision["next"] = "경쟁 조사 우선";
@@ -849,8 +850,9 @@ export function decide(a: Analysis): Decision[] {
       facts,
     };
   });
+  const strength = { "시제품 개발 검토": 2, "고객 반응 검증": 1, "경쟁 조사 우선": 0 } as const;
   return scored
-    .sort((x, y) => y.score - x.score)
+    .sort((x, y) => strength[y.next] - strength[x.next] || y.score - x.score)
     .map((s, i) => ({ conceptId: s.conceptId, rank: i + 1, next: s.next, axes: s.axes, facts: s.facts }));
 }
 
