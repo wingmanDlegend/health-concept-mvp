@@ -232,11 +232,11 @@ async function retrieve(scope: Scope, fromDate: string | null): Promise<Product[
   if (scope.ingredientFocus.length > 0) {
     for (const f of scope.ingredientFocus) {
       const k = esc(shortName(f));
-      ors.push(`indicator_ingredients.ilike.%${k}%`, `search_text.ilike.%${k}%`);
+      if (k.length >= 2) ors.push(`search_text.ilike.%${k}%`);
     }
   } else {
     for (const t of scope.need.functionTags) ors.push(`functionality.ilike.%${esc(t)}%`);
-    for (const t of scope.definingTerms) ors.push(`search_text.ilike.%${esc(t)}%`);
+    for (const t of scope.definingTerms) if (esc(t).length >= 3) ors.push(`search_text.ilike.%${esc(t)}%`);
   }
   if (ors.length === 0) return [];
   return fetchPaged((from, to) => {
@@ -249,7 +249,8 @@ async function retrieve(scope: Scope, fromDate: string | null): Promise<Product[
 async function countSearchResults(scope: Scope): Promise<number> {
   const terms = [...scope.need.functionTags, ...scope.definingTerms, ...scope.ingredientFocus, ...scope.exploreKeywords]
     .map((t) => esc(shortName(t)))
-    .filter((t) => t.length >= 2)
+    // 두 글자 이하 낱말은 색인을 쓰지 못해 전체를 훑게 되므로 넓은 검색 수에서 뺀다
+    .filter((t) => t.length >= 3)
     .slice(0, 10);
   if (terms.length === 0) return 0;
   const { count } = await supabase
@@ -261,15 +262,23 @@ async function countSearchResults(scope: Scope): Promise<number> {
 
 /* ───────── 2. 직접 경쟁군 판정 ───────── */
 
-function membership(scope: Scope, p: Product): boolean {
+/** "direct": 직접 경쟁, "broad": 여러 기능성 중 하나로만 표시, "none": 해당 없음 */
+function membership(scope: Scope, p: Product): "direct" | "broad" | "none" {
   const ings = ingredientsOf(p).join(",") + "," + (p.indicator_ingredients ?? "");
   if (scope.ingredientFocus.length > 0) {
-    return scope.ingredientFocus.some((f) => ings.includes(shortName(f)));
+    return scope.ingredientFocus.some((f) => ings.includes(shortName(f))) ? "direct" : "none";
   }
   const tags = tagsOf(p);
-  if (scope.need.functionTags.some((t) => tags.includes(t))) return true;
-  const text = `${p.product_name} ${p.functionality_details ?? ""}`;
-  return scope.definingTerms.some((t) => t.length >= 2 && text.includes(t));
+  const name = p.product_name ?? "";
+  const nameHit = [...scope.definingTerms, ...(scope.target.label ? scope.target.label.split(/\s+/) : [])].some(
+    (t) => t.length >= 2 && name.includes(t)
+  );
+  if (scope.need.functionTags.some((t) => tags.includes(t))) {
+    // 기능성을 서너 가지 이상 한꺼번에 표시한 제품(예: 홍삼 고시형 6~7가지)은 이 고객만 겨냥한 제품이 아니다
+    return tags.length <= 3 || nameHit ? "direct" : "broad";
+  }
+  const text = `${name} ${p.functionality_details ?? ""}`;
+  return scope.definingTerms.some((t) => t.length >= 2 && text.includes(t)) ? "direct" : "none";
 }
 
 function genderConflict(scope: Scope, p: Product): boolean {
@@ -300,11 +309,17 @@ export async function analyzeIdea(
   const exExport: Product[] = [];
   const exUnlisted: Product[] = [];
   const exSegment: Product[] = [];
+  const exBroad: Product[] = [];
   const direct: Product[] = [];
   let notMember = 0;
   for (const p of retrieved) {
-    if (!membership(scope, p)) {
+    const m = membership(scope, p);
+    if (m === "none") {
       notMember++;
+      continue;
+    }
+    if (m === "broad" && !genderConflict(scope, p) && !isExport(p) && p.api_listed !== false) {
+      exBroad.push(p);
       continue;
     }
     if (genderConflict(scope, p)) exGender.push(p);
@@ -362,7 +377,12 @@ export async function analyzeIdea(
   for (const p of direct) {
     const seen = new Set<string>();
     for (const c of (p.functionality_details ?? "").split(/[\[\]\n\r①-⑳]|\(\d{1,2}\)/)) {
-      const t = c.replace(/\s+/g, " ").replace(/^[\s\d.)-]+/, "").trim();
+      const t = c
+        .split(/\s*:\s*/)[0]
+        .replace(/\s+/g, " ")
+        .replace(/^[\s\d.)-]+/, "")
+        .replace(/^\([가-하]\)\s*/, "")
+        .trim();
       if (t.length < 8 || t.length > 70 || !/도움|개선|감소|증진/.test(t)) continue;
       if (tagRes.length && !tagRes.some((tag) => t.includes(tag.split(" ")[0]))) continue;
       if (seen.has(t)) continue;
@@ -385,6 +405,10 @@ export async function analyzeIdea(
   const { concepts, unclassified } = buildConcepts(direct, ingSets, allLifts, focusNames, N, lastComplete, scope, standards);
 
   const excluded = [
+    {
+      reason: `기능성 여러 가지 중 하나로만 '${scope.need.functionTags.join(", ")}'를 표시한 제품${topIngredientNote(exBroad)}`,
+      list: exBroad,
+    },
     { reason: "성별이 맞지 않는 제품 (남성·여성 전용 표기나 기능성)", list: exGender },
     { reason: "수출용 표기 제품", list: exExport },
     { reason: "식약처 목록에서 빠진 제품 (생산 중단·철회 추정)", list: exUnlisted },
@@ -413,6 +437,14 @@ export async function analyzeIdea(
     decisions: [],
     dataGaps: DATA_GAPS,
   };
+}
+
+function topIngredientNote(list: Product[]): string {
+  if (list.length < 5) return "";
+  const m = new Map<string, number>();
+  for (const p of list) for (const i of ingredientsOf(p)) m.set(i, (m.get(i) ?? 0) + 1);
+  const top = [...m.entries()].sort((a, b) => b[1] - a[1])[0];
+  return top && top[1] / list.length >= 0.5 ? ` (대부분 ${top[0]})` : "";
 }
 
 export const DATA_GAPS = [
@@ -477,7 +509,8 @@ function buildConcepts(
   }
   const kept = groups.slice(0, 4);
   const classified = new Set(kept.flatMap((g) => g.members.map((p) => p.id)));
-  const concepts = kept.map((g, i) => describe(g, `c${i + 1}`, direct, ingSets, lifts, N, lastComplete, scope, standards));
+  const indicators = learnIndicators(direct, ingSets);
+  const concepts = kept.map((g, i) => describe(g, `c${i + 1}`, direct, ingSets, lifts, N, lastComplete, scope, standards, indicators));
   return { concepts, unclassified: N - classified.size };
 }
 
@@ -490,7 +523,8 @@ function describe(
   N: number,
   lastComplete: string,
   scope: Scope,
-  standards: Record<string, Standard>
+  standards: Record<string, Standard>,
+  indicators: Map<string, string>
 ): Concept {
   const M = g.members;
   const n = M.length;
@@ -552,7 +586,7 @@ function describe(
   // 아이디어와 가장 가까운 품목 = 직접 경쟁 품목
   const ideaTerms = [...scope.definingTerms, ...scope.conditions, ...(scope.target.label ? [scope.target.label] : [])]
     .flatMap((t) => t.split(/\s+/))
-    .filter((t) => t.length >= 2);
+    .filter((t, i, arr) => t.length >= 2 && arr.indexOf(t) === i);
   const closeness = (c: ProductCard) =>
     jacc(c) +
     recentBonus(c) +
@@ -568,18 +602,23 @@ function describe(
       const amounts = new Map<string, number>();
       for (const p of M) {
         if (!ingSets.get(p.id)!.includes(name)) continue;
-        const d = (p.ingredient_dosages ?? []).find((x) => x.ingredient && canonicalIngredient(x.ingredient) === name);
+        const ind = indicators.get(name);
+        const d = (p.ingredient_dosages ?? []).find(
+          (x) => x.ingredient && (canonicalIngredient(x.ingredient) === name || (ind && x.ingredient.trim() === ind))
+        );
         if (d?.amount) amounts.set(d.amount.replace(/\s+/g, ""), (amounts.get(d.amount.replace(/\s+/g, "")) ?? 0) + 1);
       }
       const common = [...amounts.entries()].sort((a, b) => b[1] - a[1])[0];
       const std = findStandard(standards, name);
+      const ind = indicators.get(name);
       return {
         name,
         used: { n: k, of: n },
-        dosage: common?.[0] ?? null,
+        dosage: common ? (ind ? `${ind} ${common[0]}` : common[0]) : null,
         dosageN: [...amounts.values()].reduce((a, b) => a + b, 0),
         standard: std ? formatStandard(std) : null,
-        position: std && common ? position(common[0], std) : null,
+        // 지표성분으로 적힌 표시량은 원료 기준과 단위가 달라 비교하지 않는다
+        position: std && common && !ind ? position(common[0], std) : null,
       };
     });
 
@@ -661,6 +700,33 @@ function describe(
     evidenceWhy,
     products: cards.slice(0, 40),
   };
+}
+
+/**
+ * 원료 → 표시량 항목(지표성분) 짝 찾기.
+ * 기준규격 표시량은 원료 이름이 아니라 지표성분(회화나무열매추출물 → 소포리코사이드)으로 적힌 경우가 많다.
+ * 한 제품에서 이름이 짝지어지지 않은 원료와 표시량 항목이 각각 하나씩 남으면 그 둘을 짝으로 보고, 제품들에서 표를 모은다.
+ */
+export function learnIndicators(products: Product[], ingSets: Map<number, string[]>): Map<string, string> {
+  const votes = new Map<string, Map<string, number>>();
+  for (const p of products) {
+    const ings = ingSets.get(p.id) ?? [];
+    const ds = (p.ingredient_dosages ?? []).filter((d) => d.ingredient);
+    const matched = new Set(ds.map((d) => canonicalIngredient(d.ingredient!)));
+    const leftI = ings.filter((i) => !matched.has(i));
+    const leftD = ds.filter((d) => !ings.includes(canonicalIngredient(d.ingredient!)));
+    if (leftI.length !== 1 || leftD.length !== 1) continue;
+    const v = votes.get(leftI[0]) ?? new Map<string, number>();
+    const key = leftD[0].ingredient!.trim();
+    v.set(key, (v.get(key) ?? 0) + 1);
+    votes.set(leftI[0], v);
+  }
+  const out = new Map<string, string>();
+  for (const [ing, v] of votes) {
+    const [best, n] = [...v.entries()].sort((a, b) => b[1] - a[1])[0];
+    if (n >= 2) out.set(ing, best);
+  }
+  return out;
 }
 
 /** 표시량이 고시 기준 범위의 어디쯤인지 (단위가 같을 때만) */
