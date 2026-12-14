@@ -645,8 +645,11 @@ function describe(
     else if (m >= from24 && m < from12) prev12++;
   }
   // 최근 12개월 제조사 (공장 이름을 떼고 회사 단위로)
-  const makerName = (x: string | null) =>
-    (x ?? "미상").replace(/\(주\)|주식회사|㈜|\s/g, "").replace(/(제\d+)?공장$|[가-힣]+공장$/, "") || "미상";
+  const makerName = (x: string | null) => {
+    const base = (x ?? "").replace(/\(주\)|주식회사|㈜|\s/g, "");
+    // 뒤에 붙은 공장 이름만 뗀다 (예: 콜마비앤에이치음성공장 → 콜마비앤에이치, ○○제2공장 → ○○)
+    return base.replace(/(제?\d+공장|[가-힣]{2}공장)$/, "") || base || "미상";
+  };
   const makerCount = new Map<string, number>();
   for (const p of M) {
     const mk = monthKey(p.registered_at);
@@ -934,17 +937,30 @@ export function decide(a: Analysis): Decision[] {
     if (c.evidence === "낮음") score -= 1;
     const crowded = c.supply.last12 >= 40;
     if (crowded) score -= 1;
+    // 시장 규모: 검색 규모(비타민 대비)와 최근 신고 수
+    const scale = c.demand?.kind === "concept" ? c.demand.scaleVsAnchor : null;
+    if (scale != null && scale >= 10) score += 2;
+    else if (scale != null && scale >= 3) score += 1;
+    if (c.supply.last12 >= 10) score += 1;
+    // 최근 신고가 거의 없고 검색 규모도 작으면 시장이 형성됐다고 보기 어렵다
+    const thin = c.supply.last12 < 3 && (scale == null || scale < 1);
+    if (thin) score -= 3;
     facts.push(
       `신고: 최근 12개월 ${c.supply.last12}건, 그 전 12개월 ${c.supply.prev12}건 (${c.supply.trend})`,
       c.demand?.kind === "concept"
         ? `콘셉트 검색어(${c.demand.keywords.join(", ")}): ${c.demand.pct == null ? "검색량이 적어 추세를 판단하기 어려움" : `최근 3개월이 그 전 12개월보다 ${c.demand.pct > 0 ? "+" : ""}${c.demand.pct}%`}`
         : `콘셉트 전용 검색어로 관측된 수요 없음${c.demand ? ` (원료 일반 검색 ${c.demand.pct ?? "–"}%는 고객 수요로 쓰지 않음)` : ""}`,
       `분류 제품 ${c.size.n}개 · 근거 수준 ${c.evidence}`,
+      c.demand?.kind === "concept" && c.demand.scaleVsAnchor != null
+        ? `검색 규모: '${c.demand.keywords[0]}'는 '${c.demand.anchor}' 검색량의 ${c.demand.scaleVsAnchor}%`
+        : "검색 규모: 콘셉트 검색어 관측 부족",
       ...(crowded ? [`최근 12개월 신고가 ${c.supply.last12}건으로 경쟁이 붐벼요.`] : []),
       "구매 성과: 판매·리뷰 자료가 연결되지 않아 미확인"
     );
     let next: Decision["next"] = "경쟁 조사 우선";
-    if (c.evidence !== "낮음") {
+    if (thin) {
+      facts.push("최근 신고와 검색 규모가 모두 작아 시장이 형성됐는지부터 확인해야 해요.");
+    } else if (c.evidence !== "낮음") {
       if (d === "증가") next = crowded ? "고객 반응 검증" : "시제품 개발 검토";
       else if (d === "유지" || (d === "관측 부족" && c.supply.trend === "증가")) next = "고객 반응 검증";
     }
