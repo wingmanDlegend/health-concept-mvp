@@ -44,7 +44,7 @@ export default async function Home({ searchParams }: { searchParams?: Record<str
           </p>
         </section>
 
-        <div className="mt-10 grid gap-5 lg:grid-cols-2">
+        <div className="mt-10 grid gap-6">
           {/* 기획 방향 분석 */}
           <section aria-labelledby="home-analyze" className="flex flex-col rounded-2xl border-[3px] border-ink bg-white p-5 sm:p-7">
             <h2 id="home-analyze" className="text-[1.5rem] font-extrabold tracking-[-0.02em]">
@@ -53,7 +53,7 @@ export default async function Home({ searchParams }: { searchParams?: Record<str
             <p className="mt-1.5 text-[15px] leading-relaxed text-muted">
               만들고 싶은 제품을 한 줄로 적으면, 직접 경쟁 제품을 골라 검토할 방향과 비교할 품목, 제품 사양, 먼저 할 일을 정리해요.
             </p>
-            <form action="/analyze" method="get" className="mt-5">
+            <form action="/analyze" method="get" className="mt-5 max-w-2xl">
               <label htmlFor="home-q" className="sr-only">
                 제품 아이디어
               </label>
@@ -86,7 +86,7 @@ export default async function Home({ searchParams }: { searchParams?: Record<str
                 </li>
               ))}
             </ul>
-            <dl className="mt-auto grid grid-cols-3 gap-3 border-t border-rule pt-5 text-[13px]">
+            <dl className="mt-6 grid grid-cols-1 gap-3 border-t border-rule pt-5 text-[13px] sm:grid-cols-3 sm:gap-6">
               {[
                 ["분석 범위", "대상·기능성·조건을 나눠 직접 경쟁군 확정"],
                 ["검토할 방향", "실제 제품을 핵심 원료로 묶은 2~4개"],
@@ -126,9 +126,9 @@ export default async function Home({ searchParams }: { searchParams?: Record<str
             {changes.length > 0 && (
               <>
                 <p className="mt-5 text-[13px] font-bold text-muted">이번 달 살펴볼 변화</p>
-                <ol className="mt-1.5 divide-y divide-rule border-y border-rule">
+                <ol className="mt-1.5 divide-y divide-rule border-y border-rule md:grid md:grid-cols-3 md:divide-x md:divide-y-0">
                   {changes.map((c) => (
-                    <li key={c.keyword}>
+                    <li key={c.keyword} className="md:px-4 md:first:pl-0 md:last:pr-0">
                       <Link href={c.href} className="group grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-3 py-3">
                         <span className="min-w-0">
                           <span className="font-bold group-hover:underline group-hover:underline-offset-4">{c.keyword}</span>
@@ -145,7 +145,7 @@ export default async function Home({ searchParams }: { searchParams?: Record<str
                 </ol>
               </>
             )}
-            <div className="mt-auto pt-6">
+            <div className="pt-6">
               <Link
                 href="/trends"
                 className="inline-flex min-h-[48px] items-center rounded-lg border-2 border-ink px-5 text-[15px] font-bold transition-colors hover:bg-ink hover:text-white"
