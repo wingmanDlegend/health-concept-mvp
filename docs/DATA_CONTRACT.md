@@ -58,7 +58,7 @@
 ### 4-2. 참고 자료 — `mfds-ref-sync` (주 1회)
 
 - I2710 품목분류정보(고시형 원료의 1일 섭취량 상·하한) → 뷰 `ref_standards`
-- I-0040 기능성 원료인정현황(개별인정형 인정번호·업체·기능성) → 뷰 `ref_recognitions`, 사용 현황은 구체화 뷰 `recognition_usage`(매일 갱신)
+- I-0040 기능성 원료인정현황(개별인정형 인정번호·업체·기능성) → 뷰 `ref_recognitions`, 사용 현황은 테이블 `recognition_usage`(RLS 읽기 전용, `refresh_recognition_usage()`로 매일 갱신)
 - 원본은 `mfds_reference`(service, row_key=해시, raw).
 
 ### 4-3. 수요·일반식품 — 관심 원료 목록 `ingredient_watchlist` 기준
@@ -81,4 +81,4 @@ CREATE POLICY "public read" ON public.health_foods FOR SELECT USING (true);
 
 메인 페이지는 열릴 때마다 데이터 버전(행 수·마지막 수집 시각·최근 신고일)을 확인하고, 바뀌었을 때만 동향을 다시 집계한다. 수요·공급 신호와 개별인정 원료 목록은 1시간 캐시. 덜 채워진 달은 자동으로 "집계 중"으로 빠진다.
 
-새로 만든 공개 읽기 테이블(`ingredient_watchlist`, `demand_trends`, `general_food_monthly`, `health_food_monthly`, `mfds_reference`)은 모두 RLS + 읽기 전용 정책. `mfds_i0030`, `mfds_api_state`, `mfds_api_runs`, 백업 테이블은 정책 없음(서버 전용).
+새로 만든 공개 읽기 테이블(`ingredient_watchlist`, `demand_trends`, `general_food_monthly`, `health_food_monthly`, `mfds_reference`, `recognition_usage`)은 모두 RLS + 읽기 전용 정책. `mfds_i0030`, `mfds_api_state`, `mfds_api_runs`, 백업 테이블은 정책 없음(서버 전용).
