@@ -270,7 +270,7 @@ async function load(): Promise<Suggestion[]> {
       .filter(Boolean)
       .join(" ");
     // 분석 입력값: 콘셉트 이름에 대상을 붙여 범위를 정할 수 있게 한다
-    const query = target && !concept.includes(target) ? `${target}을 위한 ${concept}` : concept;
+    const query = target && !concept.includes(target) ? `${concept} (대상: ${target})` : concept;
     const qs = new URLSearchParams({ q: query, focus: p.s.keyword });
     if (p.seg) qs.set("seg", p.seg);
     const basis = [
@@ -299,7 +299,7 @@ async function load(): Promise<Suggestion[]> {
 
 /** 자료가 하루 한두 번 바뀌므로 6시간 캐시. 달이 바뀌면 새로 만든다. */
 export function getSuggestions(): Promise<Suggestion[]> {
-  return unstable_cache(load, ["suggestions-v5", currentWindow().to], { revalidate: 21600 })();
+  return unstable_cache(load, ["suggestions-v6", currentWindow().to], { revalidate: 21600 })();
 }
 
 export function suggestionPeriod(): string {

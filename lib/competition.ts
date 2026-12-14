@@ -416,8 +416,10 @@ export async function analyzeIdea(
         .replace(/\s*\((생리활성기능|기능성)[^)]*\)\s*$/, "")
         .replace(/[.。\s]+$/, "")
         .trim();
-      if (t.length < 8 || t.length > 70 || !/도움|개선|감소|증진/.test(t)) continue;
-      if (tagRes.length && !tagRes.some((tag) => tag.split(" ").every((w) => t.includes(w)))) continue;
+      // 영양소 기능성은 "~에 필요"로 끝난다 (예: 신경과 근육 기능 유지에 필요)
+      if (t.length < 8 || t.length > 70 || !/도움|개선|감소|증진|필요/.test(t)) continue;
+      // 원료 기준 분석이면 그 원료 제품의 기능성 원문을 그대로 보여 준다
+      if (!scope.ingredientFocus.length && tagRes.length && !tagRes.some((tag) => tag.split(" ").every((w) => t.includes(w)))) continue;
       const key = t.replace(/\s|의/g, "");
       if (seen.has(key)) continue;
       seen.add(key);
@@ -457,7 +459,8 @@ export async function analyzeIdea(
     scope,
     period: { from: opts.fromDate ?? null, latestMonth },
     counts: {
-      searchResults,
+      // 넓은 검색 수를 세지 못했거나(시간 초과) 더 작게 나오면 불러온 후보 수를 쓴다
+      searchResults: Math.max(searchResults, retrieved.length),
       retrieved: retrieved.length - notMember,
       direct: N,
       sample: N,
