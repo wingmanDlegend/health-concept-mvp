@@ -164,7 +164,7 @@ const getBaseline = unstable_cache(
     }
     return { counts: out, total };
   },
-  ["market-baseline-v1"],
+  ["market-baseline-v2"],
   { revalidate: 21600 }
 );
 
@@ -329,6 +329,18 @@ export async function analyzeIdea(
     else direct.push(p);
   }
 
+  // 같은 제품의 국가·포장 변형(예: "○○(태국)", "○○(대만)")은 하나로 센다
+  const seenVariant = new Map<string, Product>();
+  const exVariant: Product[] = [];
+  for (const p of [...direct]) {
+    const key = `${(p.product_name ?? "").replace(/\(.*?\)|\[.*?\]/g, "").replace(/\s+/g, "").toLowerCase()}|${(p.manufacturer ?? "").replace(/\(주\)|주식회사|\s/g, "").slice(0, 4)}`;
+    if (seenVariant.has(key)) exVariant.push(p);
+    else seenVariant.set(key, p);
+  }
+  if (exVariant.length) {
+    const drop = new Set(exVariant.map((p) => p.id));
+    for (let i = direct.length - 1; i >= 0; i--) if (drop.has(direct[i].id)) direct.splice(i, 1);
+  }
   const N = direct.length;
   const latestMonth = direct.reduce((a, p) => (monthKey(p.registered_at) > a ? monthKey(p.registered_at) : a), "");
   // 최근 완결 월: 이번 달은 아직 다 들어오지 않았으므로 그 전 달까지로 센다
@@ -385,7 +397,7 @@ export async function analyzeIdea(
         .replace(/^\((국문|[가-하])\)\s*/, "")
         .trim();
       if (t.length < 8 || t.length > 70 || !/도움|개선|감소|증진/.test(t)) continue;
-      if (tagRes.length && !tagRes.some((tag) => t.includes(tag.split(" ")[0]))) continue;
+      if (tagRes.length && !tagRes.some((tag) => tag.split(" ").every((w) => t.includes(w)))) continue;
       const key = t.replace(/\s|의/g, "");
       if (seen.has(key)) continue;
       seen.add(key);
@@ -414,6 +426,7 @@ export async function analyzeIdea(
     },
     { reason: "성별이 맞지 않는 제품 (남성·여성 전용 표기나 기능성)", list: exGender },
     { reason: "수출용 표기 제품", list: exExport },
+    { reason: "같은 제품의 국가·포장 변형 (하나로 셈)", list: exVariant },
     { reason: "식약처 목록에서 빠진 제품 (생산 중단·철회 추정)", list: exUnlisted },
     { reason: opts.segment === "single" ? "복합형 제품 (단일형만 보기)" : "단일형 제품 (복합형만 보기)", list: exSegment },
   ]

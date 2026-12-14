@@ -34,22 +34,68 @@ const RULES = `규칙:
 - 판매·구매 반응 자료가 없다는 점을 숨기지 않습니다.
 - 의학적 효능을 단정하지 않고, 식약처 기능성 표현 범위를 넘는 주장을 하지 않습니다.
 - 한국어로, 상품기획자가 바로 쓸 수 있게 짧고 구체적으로 씁니다. 각 항목 1~2문장.
-- 반드시 JSON만 출력합니다.`;
+- 결과는 answer 도구로 제출합니다.`;
 
-async function callJson(system: string, user: string, maxTokens: number): Promise<any | null> {
+/**
+ * 구조화된 출력: 도구 호출 형식으로 받아 JSON 깨짐(따옴표·쉼표 누락)을 막는다.
+ */
+async function callJson(system: string, user: string, maxTokens: number, schema: Record<string, unknown>): Promise<any | null> {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) return null;
   const client = new Anthropic({ apiKey });
   const model = process.env.ANTHROPIC_MODEL ?? "claude-sonnet-4-6";
-  try {
-    const res = await client.messages.create({ model, max_tokens: maxTokens, system, messages: [{ role: "user", content: user }] });
-    const text = res.content.map((c) => (c.type === "text" ? c.text : "")).join("");
-    return JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
-  } catch (e) {
-    console.error("[narrative] 실패", e);
-    return null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await client.messages.create({
+        model,
+        max_tokens: maxTokens,
+        system,
+        tools: [{ name: "answer", description: "결과를 이 형식으로 제출합니다.", input_schema: schema as any }],
+        tool_choice: { type: "tool", name: "answer" },
+        messages: [{ role: "user", content: user }],
+      });
+      const block = res.content.find((c) => c.type === "tool_use");
+      if (block && block.type === "tool_use") return block.input;
+    } catch (e) {
+      console.error("[narrative] 실패", e);
+    }
   }
+  return null;
 }
+
+const str = { type: "string" };
+const NARRATIVE_SCHEMA = {
+  type: "object",
+  properties: {
+    concepts: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { id: str, one_liner: str, customer: str, buy_reason: str, differentiation: str, change_spec: str },
+        required: ["id", "one_liner", "customer", "buy_reason", "differentiation", "change_spec"],
+      },
+    },
+    decision: {
+      type: "object",
+      properties: { why_now: str, counter: str, change_if: str },
+      required: ["why_now", "counter", "change_if"],
+    },
+  },
+  required: ["concepts", "decision"],
+};
+const PLAN_SCHEMA = {
+  type: "object",
+  properties: {
+    target: str,
+    concept: str,
+    competitor: str,
+    switch_reason: str,
+    specs: { type: "array", items: str },
+    price_basis: str,
+    first_test: str,
+  },
+  required: ["target", "concept", "competitor", "switch_reason", "specs", "price_basis", "first_test"],
+};
 
 const s = (v: unknown, max = 220) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 
@@ -59,7 +105,7 @@ ${RULES}
 출력 형식:
 {"concepts":[{"id":"c1","one_liner":"제품 콘셉트 한 문장","customer":"주요 고객","buy_reason":"구매 이유(가설임을 전제로)","differentiation":"차별화 후보 중 가장 유력한 것 하나와 이유","change_spec":"직접 경쟁 품목 대비 바꿀 만한 사양"}],
  "decision":{"why_now":"우선 콘셉트를 먼저 볼 이유","counter":"가장 강한 반대 근거","change_if":"추천을 바꿀 조건"}}`;
-  const out = await callJson(system, `facts:\n${JSON.stringify(facts)}`, 1800);
+  const out = await callJson(system, `facts:\n${JSON.stringify(facts)}`, 2000, NARRATIVE_SCHEMA);
   if (!out) return null;
   return {
     concepts: (Array.isArray(out.concepts) ? out.concepts : []).slice(0, 4).map((c: any) => ({
@@ -84,7 +130,7 @@ ${RULES}
 - first_test: 지금 가진 근거 수준에 맞는 첫 검증 과제 하나.
 출력 형식:
 {"target":"","concept":"","competitor":"","switch_reason":"","specs":["",""],"price_basis":"","first_test":""}`;
-  const out = await callJson(system, `facts:\n${JSON.stringify(facts)}`, 1200);
+  const out = await callJson(system, `facts:\n${JSON.stringify(facts)}`, 1400, PLAN_SCHEMA);
   if (!out) return null;
   return {
     target: s(out.target),
