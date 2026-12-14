@@ -33,6 +33,7 @@ export default function Analyzer({
   const [carried, setCarried] = useState<Carried | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const requestIdRef = useRef(0);
+  const shareRef = useRef("");
   const loadingRef = useRef(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const outputRef = useRef<HTMLDivElement>(null);
@@ -67,12 +68,14 @@ export default function Analyzer({
     setCarried(carry);
     setLoading(true);
     loadingRef.current = true;
-    // 분석 내용을 주소에 남겨, 새로고침·공유해도 같은 분석을 다시 볼 수 있게 한다.
     const qs = new URLSearchParams({ q: text });
     if (carry?.focus) qs.set("focus", carry.focus);
     if (carry?.seg) qs.set("seg", carry.seg);
     if (carry?.from) qs.set("from", carry.from);
-    window.history.replaceState(null, "", `?${qs.toString()}`);
+    // 주소창에는 분석 내용을 남기지 않는다: 새로고침하면 빈 입력 화면으로 돌아간다.
+    // 공유는 '링크 복사'가 이 값으로 주소를 만들어 준다.
+    shareRef.current = `${window.location.origin}${window.location.pathname}?${qs.toString()}`;
+    window.history.replaceState(null, "", window.location.pathname);
     scrollToOutput();
     try {
       const res = await fetch("/api/analyze", {
@@ -133,10 +136,10 @@ export default function Analyzer({
 
   async function copyLink() {
     try {
-      await navigator.clipboard.writeText(window.location.href);
-      setToast("분석 링크를 복사했어요");
+      await navigator.clipboard.writeText(shareRef.current || window.location.href);
+      setToast("분석 링크를 복사했어요. 이 링크를 열면 같은 분석을 다시 볼 수 있어요");
     } catch {
-      setToast("링크를 복사하지 못했어요. 주소창의 주소를 복사해 주세요");
+      setToast("링크를 복사하지 못했어요. 잠시 후 다시 눌러 주세요");
     }
   }
 
