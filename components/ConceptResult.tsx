@@ -425,18 +425,12 @@ export default function ConceptResult({
       {(data.characteristic.length > 0 || data.pairs.length > 0) && <CharacteristicSection data={data} />}
 
       <section aria-labelledby="gap-h" className="mt-14">
-        <SectionHead id="gap-h" title="데이터 한계와 더 넣을 자료" />
-        <ul className="mt-4 space-y-3">
-          {data.dataGaps.map((g) => (
-            <li key={g.data} className="max-w-prose">
-              <p className="text-[15px] font-bold">{g.data}</p>
-              <p className="text-[14.5px] text-muted">{g.decision}</p>
-            </li>
-          ))}
+        <SectionHead id="gap-h" title="분석 기준" />
+        <ul className="mt-4 max-w-prose list-disc space-y-1.5 pl-5 text-[14px] text-muted">
+          <li>제품·원료·기능성·표시량: 식약처 건강기능식품 품목제조신고와 고시·개별인정 원료 자료</li>
+          <li>검색 규모와 추이: 네이버 데이터랩 검색어 추이 (상대값이라 &lsquo;비타민&rsquo; 검색량과 비교해 규모를 봐요)</li>
+          <li>판매량·매출·리뷰는 자료에 없어 쓰지 않았어요. 시장성은 신고와 검색으로만 판단해요.</li>
         </ul>
-        <p className="mt-4 max-w-prose text-[13px] text-muted">
-          지금 화면에는 판매량, 리뷰, 성공 확률을 넣지 않았어요. 신고 자료는 식약처 품목제조신고, 검색 추이는 네이버 데이터랩 기준이에요.
-        </p>
       </section>
     </article>
   );
@@ -528,7 +522,7 @@ function MarketBlock({
             ))}
           </dl>
           <p className="mt-3 border-t border-[#e6d3a5] pt-2.5 text-[13.5px]">
-            <b>판단을 굳히려면</b> {m.check}
+            <b>판단이 바뀔 신호</b> {m.check}
           </p>
         </div>
       ) : (
@@ -566,7 +560,7 @@ function AiPanel({ state, onLoad }: { state: "idle" | "loading" | "done" | "erro
           <li>경쟁 강도와 진입 난이도, 가장 큰 위험</li>
           <li>주요 고객과 구매 이유, 차별화 지점</li>
           <li>어느 방향에 먼저 투자할지와 그 이유</li>
-          <li>판단을 굳히려면 다음에 확인할 것</li>
+          <li>판단이 바뀔 신호</li>
         </ul>
         {state === "error" && <p className="mt-1 text-[13px] font-semibold text-[#a33a1d]">방금은 받지 못했어요. 다시 눌러 주세요.</p>}
         {state === "loading" && <p className="mt-1 text-[13px] text-muted">방향마다 나눠 정리하고 있어요. 20~40초쯤 걸려요.</p>}
@@ -660,7 +654,7 @@ function ConceptDetail({
       <div className="mt-8 rounded-lg border border-rule p-4 sm:p-5">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h4 className="text-[16px] font-extrabold">{confirmed ? "가장 직접적으로 경쟁할 상품" : "비교할 신고 품목"}</h4>
-          {!confirmed && <span className="text-[13px] font-bold text-[#7a3d22]">시판 상품 미확인 · 구매 반응 미확인</span>}
+          {!confirmed && <span className="text-[13px] font-bold text-muted">신고 내용 기준 비교</span>}
         </div>
         <p className="mt-2 text-[17px] font-bold">{comp.product.name}</p>
         <p className="num text-[13.5px] text-muted">
@@ -701,7 +695,7 @@ function ConceptDetail({
           </div>
         ) : (
           <p className="mt-3 max-w-prose text-[13.5px] text-muted">
-            이 신고 품목과 연결된 시판 상품(판매 브랜드·판매처·판매가·구성 일수)을 아직 확인하지 못했어요. 그래서 1일 비용 비교와 구매 반응은 비워 두었어요.
+            신고 자료에는 판매가·판매처가 없어 신고 내용(원료, 제형, 기능성)으로만 비교해요.
           </p>
         )}
 
@@ -862,8 +856,6 @@ function DecisionSection({
           <dd>{d.axes.supply}</dd>
           <dt className="text-muted">소비자 관심</dt>
           <dd>{d.axes.demand}</dd>
-          <dt className="text-muted">구매 성과</dt>
-          <dd>{d.axes.purchase}</dd>
         </dl>
         <ul className="mt-3 space-y-1 text-[13.5px] text-muted">
           {d.facts.map((f) => (
@@ -878,7 +870,7 @@ function DecisionSection({
       <SectionHead
         id="dec-h"
         title="어느 방향에 어디까지 투자할지"
-        note="신고가 많은 방향, 소비자 관심이 늘어난 방향, 구매 성과가 확인된 방향을 따로 봤어요. 판매 자료가 없어 성공 확률이나 과거 추천의 적중률은 계산하지 않고, 지금 할 다음 결정을 제시해요."
+        note="신고(공급)와 검색(관심)의 변화, 시장 규모, 경쟁 강도를 함께 보고 방향마다 지금 할 다음 결정을 제시해요."
       />
       <div className={`mt-4 grid gap-4 ${second ? "md:grid-cols-2" : ""}`}>
         {card(first, "우선 볼 방향")}

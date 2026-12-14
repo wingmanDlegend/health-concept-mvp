@@ -961,8 +961,7 @@ export function decide(a: Analysis): Decision[] {
       c.demand?.kind === "concept" && c.demand.scaleVsAnchor != null
         ? `검색 규모: '${c.demand.keywords[0]}'는 '${c.demand.anchor}' 검색량의 ${scaleText(c.demand.scaleVsAnchor)}`
         : "검색 규모: 콘셉트 검색어 관측 부족",
-      ...(crowded ? [`최근 12개월 신고가 ${c.supply.last12}건으로 경쟁이 붐벼요.`] : []),
-      "구매 성과: 판매·리뷰 자료가 연결되지 않아 미확인"
+      ...(crowded ? [`최근 12개월 신고가 ${c.supply.last12}건으로 경쟁이 붐벼요.`] : [])
     );
     let next: Decision["next"] = "경쟁 조사 우선";
     if (thin) {
