@@ -187,11 +187,13 @@ export default function Analyzer({
             rows={3}
             className="mt-3 block w-full resize-y rounded-lg border border-[#b9c4be] bg-paper/40 px-3.5 py-3 text-[17px] leading-relaxed text-ink outline-none transition-colors placeholder:text-[#8f9b95] focus:border-pill focus:bg-white focus-visible:outline-none sm:text-lg"
           />
-          <div className="mt-3 flex items-center justify-between gap-3">
-            <p className="num text-xs text-muted">
-              <span className={len >= MAX_LEN ? "font-bold text-[#a33a1d]" : ""}>{len}</span>/{MAX_LEN}
-              <span className="ml-3 hidden sm:inline">Ctrl·⌘ + Enter로 바로 분석</span>
-            </p>
+          <div className="mt-3 flex items-center justify-end gap-3">
+            {/* 글자 수는 거의 다 찼을 때만 알려 준다 */}
+            {len >= MAX_LEN - 20 && (
+              <p role="status" className="num mr-auto text-xs font-semibold text-[#a33a1d]">
+                {MAX_LEN - len}자 더 쓸 수 있어요
+              </p>
+            )}
             <button
               type="submit"
               disabled={!canSubmit}
