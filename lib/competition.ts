@@ -208,6 +208,8 @@ function card(p: Product): ProductCard {
 
 /** 원료 이름을 검색어용으로 줄인다: "회화나무열매추출물" → "회화나무" */
 export function shortName(name: string): string {
+  const paren = name.match(/^(.+?)\((.+)\)$/);
+  if (paren && /추출물$|헤마토코쿠스/.test(paren[1])) return paren[2].split("·")[0];
   let s = name.replace(/\(.*?\)/g, "").replace(/\s+/g, "");
   for (let i = 0; i < 3; i++) s = s.replace(/(등복합추출물|복합추출물|추출물|농축액|분말|함유유지|열매|주정|건조물|가수분해물|복합물)$/, "");
   return s.trim() || name;
@@ -806,7 +808,7 @@ function position(amount: string, std: Standard): string | null {
 /* ───────── 4. 콘셉트 전용 검색 수요 ───────── */
 
 export async function attachDemand(a: Analysis): Promise<void> {
-  const term = a.scope.definingTerms[0] ?? a.scope.need.functionTags[0]?.split(" ")[0] ?? null;
+  const term = a.scope.need.functionTags[0]?.split(" ")[0] ?? a.scope.definingTerms[0] ?? null;
   const SHAPE_WORD: Record<string, string> = { 분말: "분말", 정: "알약", 캡슐: "캡슐", 젤리: "젤리", 액상: "음료", 환: "환" };
   const groups = a.concepts.map((c) => {
     const s = shortName(c.signature);

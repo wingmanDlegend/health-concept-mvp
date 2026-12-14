@@ -71,7 +71,14 @@ const strArr = (v: unknown, max: number) =>
 function normalize(idea: string, p: any, source: "ai" | "rule"): Scope {
   const gender = p?.target?.gender === "female" || p?.target?.gender === "male" ? p.target.gender : detectGender(idea);
   let tags = strArr(p?.need?.function_tags, 4).filter((t) => FUNCTION_TAGS.includes(t));
-  if (tags.length === 0) tags = tagsFromText(idea);
+  // 아이디어 문장에 기능이 직접 적혀 있으면 그 기능만 쓴다 (AI가 덧붙인 기능으로 경쟁군을 넓히지 않게)
+  const stated = tagsFromText(idea);
+  if (stated.length > 0) {
+    const both = tags.filter((t) => stated.includes(t));
+    tags = both.length ? both : stated;
+  } else {
+    tags = tags.slice(0, 2);
+  }
   // 성별과 맞지 않는 갱년기 태그는 버린다
   if (gender === "female") tags = tags.filter((t) => t !== "갱년기 남성" && t !== "전립선");
   if (gender === "male") tags = tags.filter((t) => !["갱년기 여성", "월경 전 상태", "질 건강"].includes(t));
