@@ -128,7 +128,7 @@ export async function getTrends(v: DataVersion): Promise<Trends | null> {
   try {
     const cached = unstable_cache(
       () => computeTrends(v),
-      ["trends-v4", String(v.total), v.collectedAt ?? "-", v.dataThrough],
+      ["trends-v5", String(v.total), v.collectedAt ?? "-", v.dataThrough],
       { revalidate: 86400 }
     );
     return await cached();
@@ -400,25 +400,52 @@ export function normalizeNutrient(raw: string): string {
   return compact;
 }
 
+// 2026-12-14 API 전환 후 태그는 기능성 문구에서 직접 만든다(supabase/functions/mfds-api-sync/tags.ts).
+// 예전 홈페이지 태그가 남은 제품(목록에서 빠진 2천여 건)도 같은 이름으로 묶는다.
 const FUNCTION_ALIASES: Record<string, string> = {
-  기억력개선: "인지기능/기억력",
-  인지기능: "인지기능/기억력",
-  치아건강: "치아",
+  장: "장 건강",
+  유해균억제: "장 건강",
+  "인지기능/기억력": "기억력·인지",
+  기억력개선: "기억력·인지",
+  인지기능: "기억력·인지",
+  기억력: "기억력·인지",
+  인지능력개선: "기억력·인지",
+  피로: "피로 개선",
+  피로개선: "피로 개선",
+  눈: "눈 건강",
+  눈건강: "눈 건강",
+  체지방: "체지방 감소",
+  체지방감소: "체지방 감소",
+  피부: "피부 건강",
+  피부건강: "피부 건강",
+  "관절/뼈": "뼈·관절",
+  "뼈/관절": "뼈·관절",
+  관절: "뼈·관절",
+  뼈: "뼈·관절",
+  간: "간 건강",
+  간건강: "간 건강",
+  치아: "치아·구강",
+  치아건강: "치아·구강",
   혈압조절: "혈압",
-  "관절/뼈": "뼈/관절",
-  관절: "뼈/관절",
-  뼈: "뼈/관절",
-  피부건강: "피부",
+  혈당조절: "혈당",
   전립선건강: "전립선",
-  피로개선: "피로",
+  긴장: "긴장 완화",
+  수면건강: "수면",
+  수면의질: "수면",
   "월경전불편한상태": "월경 전 상태",
   "월경전상태개선": "월경 전 상태",
   "호르몬(갱년기건강)": "갱년기 여성",
   갱년기여성: "갱년기 여성",
+  갱년기남성: "갱년기 남성",
   혈중중성지방: "혈중 중성지방",
+  혈중중성지방개선: "혈중 중성지방",
   운동수행능력: "운동 수행",
+  근력개선: "근력",
+  근육: "근력",
   어린이키성장: "어린이 키성장",
   "칼슘흡수촉진": "칼슘 흡수",
+  칼슘흡수: "칼슘 흡수",
+  과민면역: "과민 면역",
 };
 
 function normalizeFunction(raw: string): string {

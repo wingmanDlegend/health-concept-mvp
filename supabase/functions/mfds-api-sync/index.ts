@@ -1,5 +1,6 @@
-// 식약처 오픈API I0030(건강기능식품 품목제조 신고사항 현황)을 public.mfds_i0030 에 받아 둔다.
-// 크롤링 수집기(mfds-collector)와 나란히 돌리며 비교하기 위한 단계다. health_foods 는 건드리지 않는다.
+// 식약처 오픈API I0030(건강기능식품 품목제조 신고사항 현황)을 받아
+// 1) public.mfds_i0030 에 원본 그대로, 2) public.health_foods 에 분석용으로 정리해 넣는다.
+// 2026-12-14 크롤링 수집기(mfds-collector)를 대체했다.
 //
 // - 전체 동기화: 1,000건씩 끊어 처음부터 끝까지 받는다. 한 번 실행에 MAX_CALLS_PER_RUN 번만 부르고 위치를 저장한다.
 // - 전체가 끝나면: INCREMENTAL_EVERY_HOURS 마다 '변경일자(CHNG_DT) 이후' 자료만 받아 신규·수정분을 반영한다.
@@ -7,11 +8,13 @@
 // - pg_cron 이 몇 분마다 부른다. 동시 실행은 mfds_api_state.lock_until 로 막는다.
 
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { parseDosages } from "./parse.ts";
+import { deriveFunctionTags } from "./tags.ts";
 
 const SERVICE = "I0030";
 const API = "https://openapi.foodsafetykorea.go.kr/api";
 const PAGE = 1000; // API 한 번에 받을 수 있는 최대 건수
-const MAX_CALLS_PER_RUN = 8;
+const MAX_CALLS_PER_RUN = 5; // 함량 해석까지 하므로 CPU 한도 안쪽으로
 const TIME_BUDGET_MS = 100_000;
 const LOCK_SECONDS = 240;
 const INCREMENTAL_EVERY_HOURS = 6;
@@ -67,6 +70,68 @@ function toRecord(r: Row, now: string) {
   };
 }
 
+/** "A(고시형), B(지아잔틴함유)(제2025-70호), C" → ["A","B","C"]. 괄호 안 쉼표는 나누지 않는다. */
+function splitList(raw?: string): string[] {
+  if (!raw) return [];
+  const out: string[] = [];
+  let depth = 0;
+  let cur = "";
+  for (const ch of raw) {
+    if (ch === "(" || ch === "[") depth++;
+    if (ch === ")" || ch === "]") depth = Math.max(0, depth - 1);
+    if (ch === "," && depth === 0) {
+      out.push(cur);
+      cur = "";
+    } else cur += ch;
+  }
+  out.push(cur);
+  return out
+    .map((s) => {
+      let t = s.trim();
+      // 끝에 붙은 괄호 설명(고시형·인정번호·함유 성분)은 떼어 이름만 남긴다
+      while (/\s*\([^()]*\)\s*$/.test(t) && t.replace(/\s*\([^()]*\)\s*$/, "").trim()) {
+        t = t.replace(/\s*\([^()]*\)\s*$/, "").trim();
+      }
+      return t;
+    })
+    .filter(Boolean);
+}
+
+const recognitionNos = (raw?: string) =>
+  [...new Set([...(raw ?? "").matchAll(/제\s?(\d{4}-\d{1,4})\s?호/g)].map((m) => m[1]))];
+
+/** API 한 줄 → health_foods 한 줄 */
+function toHealthFood(r: Row, now: string) {
+  const tags = deriveFunctionTags(r.PRIMARY_FNCLTY);
+  return {
+    report_number: r.PRDLST_REPORT_NO,
+    product_name: r.PRDLST_NM || null,
+    manufacturer: r.BSSH_NM || null,
+    registered_at: ymd(r.PRMS_DT),
+    functionality: tags.length ? tags.join(", ") : null,
+    functionality_details: r.PRIMARY_FNCLTY || null,
+    shelf_life: r.POG_DAYCNT || null,
+    physical_properties: r.DISPOS || null,
+    dosage_method: r.NTK_MTHD || null,
+    packaging_material: r.FRMLC_MTRQLT || null,
+    storage_standards: r.CSTDY_MTHD || null,
+    precautions: r.IFTKN_ATNT_MATR_CN || null,
+    quality_standards: r.STDR_STND || null,
+    ingredient_dosages: parseDosages(r.STDR_STND),
+    functional_ingredients: splitList(r.INDIV_RAWMTRL_NM),
+    other_ingredients: splitList(r.ETC_RAWMTRL_NM),
+    capsule_ingredients: splitList(r.CAP_RAWMTRL_NM),
+    license_no: r.LCNS_NO || null,
+    product_type: r.PRDLST_CDNM || null,
+    indicator_ingredients: r.RAWMTRL_NM || null,
+    recognition_nos: recognitionNos(r.INDIV_RAWMTRL_NM),
+    mfds_updated_at: ymd(r.LAST_UPDT_DTM),
+    api_listed: true,
+    source: "api",
+    collected_at: now,
+  };
+}
+
 /** 받은 줄을 저장한다. 같은 신고번호가 한 묶음에 두 번 오면 최근 수정분만 남긴다. */
 async function save(rows: Row[]) {
   const now = new Date().toISOString();
@@ -79,7 +144,12 @@ async function save(rows: Row[]) {
   const recs = [...byNo.values()].map((r) => toRecord(r, now));
   for (let i = 0; i < recs.length; i += 500) {
     const { error } = await sb.from("mfds_i0030").upsert(recs.slice(i, i + 500), { onConflict: "report_number" });
-    if (error) throw new Error(`저장 실패: ${error.message}`);
+    if (error) throw new Error(`원본 저장 실패: ${error.message}`);
+  }
+  const foods = [...byNo.values()].map((r) => toHealthFood(r, now));
+  for (let i = 0; i < foods.length; i += 250) {
+    const { error } = await sb.from("health_foods").upsert(foods.slice(i, i + 250), { onConflict: "report_number" });
+    if (error) throw new Error(`health_foods 저장 실패: ${error.message}`);
   }
   return recs.length;
 }

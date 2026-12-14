@@ -41,24 +41,32 @@
 
 `ingredient_dosages[].ingredient`는 기준규격에 적힌 성분명(예: `루테인`, `EPA와 DHA의 합`, `프로바이오틱스 수`)을 그대로 넣는다. 띄어쓰기·동의어 정리는 분석기(`lib/trends.ts`)가 한다.
 
-## 4. 수집 방식 (mfds-collector)
+## 4. 수집 방식 (2026-12-14부터: 식약처 오픈API)
 
-- **출처:** 식약처 건강기능식품 종합정보 서비스(data.mfds.go.kr/hid) — 기존 데이터와 같은 곳. 목록 API(`prdtSrchLstSelect.do`, 100건/페이지, 최신순)와 상세 페이지(`prdtDtlInfo.do`). 인증키 불필요.
-- **실행:** pg_cron 작업 `mfds-collector`가 5분마다 호출. 실제 일은
-  1. 백필: `collector_state.backfill_from`(2026-03-01) 이후 빠진 제품을 3페이지씩 이어서 채움. 페이지마다 진행 위치 저장.
-  2. 백필 후: 11시간마다 최근 10일 목록을 다시 훑어 늦게 올라온 제품까지 채움.
-  3. 그 외 호출은 바로 끝남. 4분 안 재실행은 `collector_claim`이 거절.
-- **쓰기 규칙:** 신고번호가 이미 있으면 건너뛰고, 없는 제품만 추가(`ON CONFLICT DO NOTHING`). 기존 행은 수정하지 않는다.
-- **필드:** `functionality`는 목록의 기능성 분류(`ftnltClsfCdNm`, 중복 제거), `ingredient_dosages`는 `parse.ts`가 기준규격에서 추출, 나머지는 상세 페이지 표 그대로.
-- **기록:** `collector_runs`(실행마다 페이지·추가·이미 있음·실패 건수, 메모), `collector_state`(백필 위치, 마지막 스캔 시각). 둘 다 RLS로 service_role 전용.
+### 4-1. 건강기능식품 신고 — `mfds-api-sync` (I0030)
 
-### 4-1. 앞으로의 계획: 식약처 Open API(I0030)로 교체 (보류)
+- **출처:** 식약처 오픈API I0030(건강기능식품 품목제조 신고사항 현황). 인증키는 Supabase 비밀값 `MFDS_API_KEY`(대화·코드에 남기지 않음).
+- **실행:** pg_cron `mfds-api-sync`가 10분마다 호출. 전체 동기화(1,000건씩, 실행당 5회) 후에는 6시간마다 `CHNG_DT`(변경일자) 이후분만 받아 **신규와 수정분을 모두** 반영한다(3일 겹쳐 받음).
+- **쓰기 규칙:** 원본은 `mfds_i0030`(raw jsonb)에, 분석용은 `health_foods`에 신고번호 기준 upsert. 기존 행도 최신 내용으로 덮어쓴다.
+- **필드 매핑:** `functionality_details`=PRIMARY_FNCLTY, `quality_standards`=STDR_STND(→`ingredient_dosages`는 `parse.ts`), `functional_ingredients`/`other_ingredients`/`capsule_ingredients`=INDIV_/ETC_/CAP_RAWMTRL_NM(괄호 설명 제거), `recognition_nos`=개별인정형 인정번호(“제2025-70호”), `product_type`=PRDLST_CDNM, `mfds_updated_at`=LAST_UPDT_DTM.
+- **`functionality`(짧은 기능성 태그):** API에는 없어서 `tags.ts`가 기능성 문구에서 규칙으로 만든다(예: 장 건강, 혈행, 기억력·인지). 전환 전 홈페이지 태그는 `functionality_portal`에 보존.
+- **`api_listed`:** 최근 API 목록에 없으면 false(생산 중단·철회 추정, 2,118건). 지우지 않고 남긴다. `source`는 api | portal.
+- **백업:** 전환 직전 전체를 `health_foods_backup_20261214`에 복사해 두었다.
+- **예전 크롤링 수집기(`mfds-collector`):** cron 비활성. 코드는 비상용으로 남김.
+- **주의:** API의 생산종료여부(PRODUCTION)는 전부 "아니오"라 쓸모가 없다.
 
-- 결정(2026-12-11): 지금은 포털 수집기(mfds-collector)로 운영한다.
-- 식약처 인증키는 발급됐지만 시장 조사 쪽(식품 신고 데이터베이스 대화)의 일반식품 수집기와 같은 키를 쓴다. 그쪽이 과거 데이터 적재를 끝내 호출량이 줄면, 건기식도 I0030 증분 조회로 바꾼다.
-- 바꿀 때 얻는 것: 생산종료여부(PRODUCTION)·최종수정일자(LAST_UPDT_DTM)로 기존 행의 변경 반영. 증분(CHNG_DT)은 호출일 기준 7일 전까지만 되므로 매일 빠짐없이 돌려야 한다.
-- 예상 호출량: 건기식 신고는 하루 20건 안팎이라 증분 조회는 하루 1~2회(1회 최대 1,000건)면 충분하다.
-- 시장 조사 쪽이 과거 적재를 마치면 이 문서나 사용자에게 알려 주면 된다.
+### 4-2. 참고 자료 — `mfds-ref-sync` (주 1회)
+
+- I2710 품목분류정보(고시형 원료의 1일 섭취량 상·하한) → 뷰 `ref_standards`
+- I-0040 기능성 원료인정현황(개별인정형 인정번호·업체·기능성) → 뷰 `ref_recognitions`, 사용 현황은 구체화 뷰 `recognition_usage`(매일 갱신)
+- 원본은 `mfds_reference`(service, row_key=해시, raw).
+
+### 4-3. 수요·일반식품 — 관심 원료 목록 `ingredient_watchlist` 기준
+
+- `naver-demand-sync`(주 1회): 네이버 검색어 트렌드(통합검색) 월간 추이 → `demand_trends`. 요청마다 기준어 '비타민'을 넣어 지수화. 비밀값 `NAVER_CLIENT_ID/SECRET`. 쇼핑 인사이트(식품 분야)는 2025년 7월 카테고리 개편 전후로 모든 원료가 약 1/10로 꺾이는 단절이 있어 쓰지 않는다.
+- `refresh_general_food_month()`(매일): 다른 대화의 일반식품 수집 자료(market 스키마, 읽기만)에서 원료별 월간 신고 제품 수 → `general_food_monthly`. 첨가물 용도는 `exclude_patterns`로 일부 제외.
+- `refresh_health_food_monthly()`(매일): 같은 기준의 건강기능식품 월간 신고 수 → `health_food_monthly`.
+- 화면용 요약 뷰: `ingredient_signals`(최근 3개월 vs 그 전 12개월).
 
 ## 5. 보안 (2026-12-11 적용)
 
@@ -71,4 +79,6 @@ CREATE POLICY "public read" ON public.health_foods FOR SELECT USING (true);
 
 ## 6. 분석기 쪽 반영 시점
 
-메인 동향 보드는 ISR로 1시간마다 다시 집계한다. 수집기가 DB를 갱신하면 늦어도 1시간 뒤 화면에 반영된다. 덜 채워진 달은 자동으로 "집계 중"으로 빠진다.
+메인 페이지는 열릴 때마다 데이터 버전(행 수·마지막 수집 시각·최근 신고일)을 확인하고, 바뀌었을 때만 동향을 다시 집계한다. 수요·공급 신호와 개별인정 원료 목록은 1시간 캐시. 덜 채워진 달은 자동으로 "집계 중"으로 빠진다.
+
+새로 만든 공개 읽기 테이블(`ingredient_watchlist`, `demand_trends`, `general_food_monthly`, `health_food_monthly`, `mfds_reference`)은 모두 RLS + 읽기 전용 정책. `mfds_i0030`, `mfds_api_state`, `mfds_api_runs`, 백업 테이블은 정책 없음(서버 전용).

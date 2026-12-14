@@ -16,7 +16,7 @@ export class DatabaseUnavailableError extends Error {
 }
 
 const SELECT_COLS =
-  "id,product_name,manufacturer,registered_at,functionality,functionality_details,functional_ingredients,ingredient_dosages,detail_url";
+  "id,product_name,manufacturer,registered_at,functionality,functionality_details,functional_ingredients,ingredient_dosages,detail_url,recognition_nos,api_listed";
 
 /**
  * 키워드 목록으로 health_foods 테이블을 조회하고

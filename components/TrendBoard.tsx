@@ -1,5 +1,8 @@
 import type { Trends, ShareChange } from "@/lib/trends";
+import type { Signal, Recognition, SignalStatus } from "@/lib/market";
 import AnalyzeButton from "./AnalyzeButton";
+import Sparkline from "./Sparkline";
+import SignalPill, { Delta } from "./SignalPill";
 
 const fmt = (n: number) => n.toLocaleString("ko-KR");
 const pct1 = (f: number) => `${(f * 100).toFixed(1)}%`;
@@ -24,7 +27,17 @@ const krDate = (d: string) => {
   return `${y}년 ${m}월 ${day}일`;
 };
 
-export default function TrendBoard({ trends, stale = false }: { trends: Trends | null; stale?: boolean }) {
+export default function TrendBoard({
+  trends,
+  stale = false,
+  signals = [],
+  recognitions = [],
+}: {
+  trends: Trends | null;
+  stale?: boolean;
+  signals?: Signal[];
+  recognitions?: Recognition[];
+}) {
   if (!trends) {
     return (
       <section id="trends" className="mt-24 scroll-mt-20 border-t-2 border-ink pt-8">
@@ -110,6 +123,9 @@ export default function TrendBoard({ trends, stale = false }: { trends: Trends |
         </Block>
       </div>
 
+      {signals.length > 0 && <DemandSupply signals={signals} />}
+      {recognitions.length > 0 && <TopRecognitions rows={recognitions} />}
+
       <div className="mt-16">
         <h3 className="text-xl font-extrabold">최근 신고 제품</h3>
         <p className="mt-1 text-sm text-muted">신고일이 최근인 순서예요.</p>
@@ -133,7 +149,8 @@ export default function TrendBoard({ trends, stale = false }: { trends: Trends |
       </div>
 
       <p className="mt-10 max-w-prose text-xs leading-relaxed text-muted">
-        자료 기준: {t.collectedAt ? `${krDateTime(t.collectedAt)} 수집분까지, ` : ""}가장 최근
+        자료: 식약처 건강기능식품 품목제조신고(오픈API)·일반식품 품목제조보고·고시형 원료 기준·기능성 원료인정현황, 네이버
+        검색어 트렌드. 자료 기준: {t.collectedAt ? `${krDateTime(t.collectedAt)} 수집분까지, ` : ""}가장 최근
         신고일 {krDate(t.dataThrough)}.
         {incomplete.length > 0 &&
           ` ${monthRange(incomplete)} 신고분은 아직 다 들어오지 않아 비교에서 뺐어요.`}{" "}
@@ -250,5 +267,93 @@ function ShareBars({ items, withDelta = false }: { items: ShareChange[]; withDel
         );
       })}
     </ol>
+  );
+}
+
+const ORDER: Record<SignalStatus, number> = { opportunity: 0, growing: 1, overheated: 2, steady: 3, cooling: 4 };
+
+function DemandSupply({ signals }: { signals: Signal[] }) {
+  const rows = signals
+    .filter((s) => s.demandPct != null && s.series.length > 0)
+    .sort((a, b) => ORDER[a.status] - ORDER[b.status] || (b.demandPct ?? 0) - (a.demandPct ?? 0))
+    .slice(0, 12);
+  if (rows.length === 0) return null;
+  const last = rows[0].series[rows[0].series.length - 1]?.m;
+  return (
+    <div className="mt-16">
+      <h3 className="text-xl font-extrabold">수요와 공급 신호</h3>
+      <p className="mt-1 max-w-prose text-sm leading-relaxed text-muted">
+        소비자가 찾는 정도(네이버 검색)와 업계가 내놓는 정도(건강기능식품·일반식품 신고)를 원료별로 나란히 봤어요.
+        최근 3개월{last ? `(~${last.replace("-", ".")})` : ""}과 그 전 12개월 월평균을 비교해요. 검색은 늘었는데 신고가
+        따라오지 못한 원료가 기회 후보예요.
+      </p>
+      <div className="mt-4 overflow-x-auto border-t-2 border-ink">
+        <table className="num w-full min-w-[640px] border-collapse text-[15px]">
+          <thead>
+            <tr className="border-b border-rule text-left text-xs font-bold text-muted">
+              <th scope="col" className="py-2 pr-3">원료</th>
+              <th scope="col" className="py-2 pr-3">검색 추이 (24개월)</th>
+              <th scope="col" className="py-2 pr-3 text-right">검색 관심</th>
+              <th scope="col" className="py-2 pr-3 text-right">건기식 신고</th>
+              <th scope="col" className="py-2 pr-3 text-right">일반식품 신고</th>
+              <th scope="col" className="py-2 text-right">판단</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((s) => (
+              <tr key={s.keyword} className="border-b border-rule">
+                <th scope="row" className="py-2.5 pr-3 text-left">
+                  <AnalyzeButton query={s.keyword}>{s.keyword}</AnalyzeButton>
+                </th>
+                <td className="py-2.5 pr-3">
+                  <Sparkline values={s.series.map((p) => p.v)} width={110} height={28} label={`${s.keyword} 검색 추이`} />
+                </td>
+                <td className="py-2.5 pr-3 text-right"><Delta value={s.demandPct} strong /></td>
+                <td className="py-2.5 pr-3 text-right">
+                  <span className="text-muted">월 {s.hfRecent.toLocaleString("ko-KR", { maximumFractionDigits: 1 })}</span>{" "}
+                  <Delta value={s.hfPct} />
+                </td>
+                <td className="py-2.5 pr-3 text-right">
+                  <span className="text-muted">월 {s.gfRecent.toLocaleString("ko-KR", { maximumFractionDigits: 1 })}</span>{" "}
+                  <Delta value={s.gfPct} />
+                </td>
+                <td className="py-2.5 text-right"><SignalPill status={s.status} /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-2 text-xs text-muted">
+        일반식품은 원재료에 해당 원료가 들어간 제품 수라 첨가물 용도도 일부 섞일 수 있어요. 검색 관심은 네이버 통합검색 기준이에요.
+      </p>
+    </div>
+  );
+}
+
+function TopRecognitions({ rows }: { rows: Recognition[] }) {
+  return (
+    <div className="mt-16">
+      <h3 className="text-xl font-extrabold">많이 쓰인 개별인정형 원료</h3>
+      <p className="mt-1 max-w-prose text-sm leading-relaxed text-muted">
+        특정 업체가 식약처에서 따로 인정받은 기능성 원료 중, 최근 1년 신고 제품에 많이 쓰인 순서예요. 원료를 쓰려면 인정
+        업체에서 공급받아야 해요.
+      </p>
+      <ol className="mt-4 divide-y divide-rule border-t-2 border-ink">
+        {rows.map((r) => (
+          <li key={`${r.recognition_no}-${r.company}`} className="num grid gap-1 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,13rem)_auto] sm:items-baseline sm:gap-5">
+            <span className="font-semibold">
+              {r.material}
+              <span className="ml-2 text-xs font-normal text-muted">
+                제{r.recognition_no}호{r.recognized_on ? ` · ${r.recognized_on.slice(0, 7).replace("-", ".")} 인정` : ""}
+              </span>
+            </span>
+            <span className="text-sm text-muted">{r.company}</span>
+            <span className="text-sm sm:text-right">
+              <b>{r.products_12m}개</b> <span className="text-muted">제품 · 제조사 {r.makers}곳</span>
+            </span>
+          </li>
+        ))}
+      </ol>
+    </div>
   );
 }

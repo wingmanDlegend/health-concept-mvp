@@ -1,6 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { Signal } from "@/lib/market";
+import Sparkline from "./Sparkline";
+import SignalPill, { Delta } from "./SignalPill";
 
 type Product = {
   id: number;
@@ -11,6 +14,20 @@ type Product = {
   functional_ingredients: string[] | null;
   score: number;
   matched: string[];
+  api_listed?: boolean | null;
+};
+
+type RecognitionRow = {
+  recognition_no: string;
+  recognized_on: string | null;
+  company: string;
+  material: string;
+  function_text: string | null;
+  daily_intake: string | null;
+  products: number;
+  products_12m: number;
+  makers: number;
+  used_here: number;
 };
 
 type AnalyzeResponse = {
@@ -22,7 +39,10 @@ type AnalyzeResponse = {
     count: number;
     frequency: number;
     dosageSamples: Array<{ amount: string; per_serving?: string }>;
+    standard?: string | null; // 식약처 고시 1일 섭취 기준
   }>;
+  signals?: Signal[];
+  recognitions?: RecognitionRow[];
   /** 0건일 때만 바로 채워져 오고, 보통은 null → /api/curate 로 따로 받는다 */
   curation: Curation | null;
   curationInput: { products: Array<{ product_name: string | null; functional_ingredients: string[] }> } | null;
@@ -479,7 +499,13 @@ function ResultView({
       {total > 0 && (
         <nav aria-label="결과 바로가기" className="mt-4 flex flex-wrap gap-x-5 gap-y-1 text-sm font-semibold">
           <a href="#r-summary" className="text-pill underline-offset-4 hover:underline">시장 요약</a>
+          {(data.signals?.length ?? 0) > 0 && (
+            <a href="#r-signals" className="text-pill underline-offset-4 hover:underline">수요·공급</a>
+          )}
           <a href="#r-ingredients" className="text-pill underline-offset-4 hover:underline">원료 구성</a>
+          {(data.recognitions?.length ?? 0) > 0 && (
+            <a href="#r-recognitions" className="text-pill underline-offset-4 hover:underline">개별인정 원료</a>
+          )}
           <a href="#r-products" className="text-pill underline-offset-4 hover:underline">비슷한 제품</a>
         </nav>
       )}
@@ -515,7 +541,9 @@ function ResultView({
         )}
       </section>
 
+      {(data.signals?.length ?? 0) > 0 && <SignalsSection signals={data.signals!} />}
       {total > 0 && <IngredientLabel data={data} base={base} curation={curation} status={status} />}
+      {(data.recognitions?.length ?? 0) > 0 && <RecognitionSection rows={data.recognitions!} base={base} />}
       {data.products.length > 0 && <ProductList data={data} />}
     </article>
   );
@@ -544,7 +572,8 @@ function IngredientLabel({
           원료 구성
         </h3>
         <p className="num mt-1 text-sm text-muted">
-          비슷한 제품 상위 {fmt(base)}개에 실제로 들어간 기능성 원료예요. 같은 원료의 다른 표기는 하나로 묶었어요.
+          비슷한 제품 상위 {fmt(base)}개에 실제로 들어간 기능성 원료예요. 같은 원료의 다른 표기는 하나로 묶었고,
+          고시형 원료는 식약처가 정한 1일 섭취 기준을 함께 보여 드려요.
         </p>
       </div>
       <div className="border-t-[6px] border-ink" />
@@ -556,7 +585,9 @@ function IngredientLabel({
               <th scope="col" className="py-2 pl-5 pr-2 sm:pl-7">원료</th>
               <th scope="col" className="hidden px-2 py-2 text-right sm:table-cell">사용 제품</th>
               <th scope="col" className="w-[38%] px-2 py-2 sm:w-[30%]">사용 비율</th>
-              <th scope="col" className="hidden py-2 pl-2 pr-7 md:table-cell">함량 예 (1회분)</th>
+              <th scope="col" className="hidden py-2 pl-2 pr-7 md:table-cell">
+                함량 예 <span className="font-normal text-muted">/ 식약처 1일 기준</span>
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -567,6 +598,7 @@ function IngredientLabel({
                   <span className="mt-0.5 block text-xs font-normal text-muted md:hidden">
                     {fmt(r.count)}개 제품
                     {r.dosageSamples[0] ? `, 함량 예 ${r.dosageSamples[0].amount}` : ""}
+                    {r.standard ? ` · 기준 ${r.standard.replace("1일 ", "")}` : ""}
                   </span>
                 </th>
                 <td className="hidden px-2 py-2.5 text-right sm:table-cell">{fmt(r.count)}개</td>
@@ -578,8 +610,9 @@ function IngredientLabel({
                     <span className="w-10 text-right font-bold">{pct(r.frequency)}</span>
                   </div>
                 </td>
-                <td className="hidden py-2.5 pl-2 pr-7 text-muted md:table-cell">
-                  {r.dosageSamples[0]?.amount ?? "–"}
+                <td className="hidden py-2.5 pl-2 pr-7 md:table-cell">
+                  <span className="text-ink">{r.dosageSamples[0]?.amount ?? "–"}</span>
+                  {r.standard && <span className="block text-xs text-muted">{r.standard}</span>}
                 </td>
               </tr>
             ))}
@@ -640,6 +673,94 @@ function IngredientLabel({
   );
 }
 
+function SignalsSection({ signals }: { signals: Signal[] }) {
+  return (
+    <section id="r-signals" aria-labelledby="signals-h" className="scroll-mt-20 mt-12">
+      <h3 id="signals-h" className="text-2xl font-extrabold tracking-[-0.02em] sm:text-[1.75rem]">
+        수요와 공급
+      </h3>
+      <p className="mt-1 max-w-prose text-sm text-muted">
+        이 컨셉의 핵심 원료를 소비자가 얼마나 찾는지(네이버 검색)와, 업계가 얼마나 내놓는지(식약처 신고)를 나란히
+        봐요. 변화율은 최근 3개월과 그 전 12개월 월평균을 비교한 값이에요.
+      </p>
+      <ul className="mt-5 grid gap-3 sm:grid-cols-2">
+        {signals.map((s) => (
+          <li key={s.keyword} className="rounded-xl border border-rule bg-white p-4">
+            <div className="flex items-start justify-between gap-3">
+              <h4 className="text-lg font-extrabold">{s.keyword}</h4>
+              <SignalPill status={s.status} />
+            </div>
+            <div className="mt-3 flex items-end justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold text-muted">네이버 검색 관심</p>
+                <p className="mt-0.5 text-lg">
+                  <Delta value={s.demandPct} strong />
+                </p>
+              </div>
+              <Sparkline values={s.series.map((p) => p.v)} width={132} height={36} label={`${s.keyword} 최근 24개월 검색 추이`} />
+            </div>
+            <dl className="num mt-3 grid grid-cols-2 gap-2 border-t border-rule pt-3 text-sm">
+              <div>
+                <dt className="text-xs text-muted">건기식 신고</dt>
+                <dd>
+                  월 {s.hfRecent.toLocaleString("ko-KR", { maximumFractionDigits: 1 })}건 <Delta value={s.hfPct} />
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted">일반식품 신고</dt>
+                <dd>
+                  월 {s.gfRecent.toLocaleString("ko-KR", { maximumFractionDigits: 1 })}건 <Delta value={s.gfPct} />
+                </dd>
+              </div>
+            </dl>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function RecognitionSection({ rows, base }: { rows: RecognitionRow[]; base: number }) {
+  return (
+    <section id="r-recognitions" aria-labelledby="rec-h" className="scroll-mt-20 mt-14">
+      <h3 id="rec-h" className="text-2xl font-extrabold tracking-[-0.02em] sm:text-[1.75rem]">
+        비슷한 제품이 쓴 개별인정형 원료
+      </h3>
+      <p className="mt-1 max-w-prose text-sm text-muted">
+        식약처가 특정 업체의 원료로 따로 인정한 기능성 원료예요. 같은 기능성을 내려면 인정받은 업체의 원료를 공급받아야
+        하니, 차별화와 원가 검토에 참고하세요.
+      </p>
+      <ul className="mt-5 divide-y divide-rule border-y-2 border-ink">
+        {rows.map((r) => (
+          <li key={`${r.recognition_no}-${r.company}`} className="grid gap-1 py-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-6">
+            <div className="min-w-0">
+              <p className="font-bold">
+                {r.material}
+                <span className="num ml-2 text-xs font-semibold text-muted">제{r.recognition_no}호</span>
+              </p>
+              <p className="mt-0.5 text-sm text-muted">
+                인정 업체 {r.company}
+                {r.recognized_on ? ` · ${r.recognized_on.slice(0, 7).replace("-", ".")} 인정` : ""}
+                {r.daily_intake ? ` · 1일 ${r.daily_intake}` : ""}
+              </p>
+              {r.function_text && (
+                <p className="mt-1 line-clamp-2 text-sm leading-relaxed">{r.function_text.replace(/^[^가-힣A-Za-z0-9]+/, "")}</p>
+              )}
+            </div>
+            <p className="num shrink-0 text-sm sm:text-right">
+              <b>이 분석 {r.used_here}개</b>
+              <span className="text-muted"> / 상위 {base}개</span>
+              <span className="block text-xs text-muted">
+                전체 {r.products.toLocaleString("ko-KR")}개 제품 · 최근 1년 {r.products_12m}개 · 제조사 {r.makers}곳
+              </span>
+            </p>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function ProductList({ data }: { data: AnalyzeResponse }) {
   return (
     <section id="r-products" aria-labelledby="products-h" className="scroll-mt-20 mt-14">
@@ -654,7 +775,14 @@ function ProductList({ data }: { data: AnalyzeResponse }) {
           return (
             <li key={p.id} className="border-b border-rule py-5">
               <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6">
-                <h4 className="text-[17px] font-bold leading-snug">{p.product_name ?? "(제품명 없음)"}</h4>
+                <h4 className="text-[17px] font-bold leading-snug">
+                  {p.product_name ?? "(제품명 없음)"}
+                  {p.api_listed === false && (
+                    <span className="ml-2 align-middle rounded bg-[#f1f1ef] px-1.5 py-0.5 text-[11px] font-bold text-muted">
+                      식약처 목록에서 빠짐
+                    </span>
+                  )}
+                </h4>
                 <span className="num shrink-0 text-sm text-muted">
                   {p.manufacturer ?? "제조사 정보 없음"}
                   {p.registered_at ? ` | ${shortDate(p.registered_at)} 신고` : ""}

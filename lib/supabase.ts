@@ -41,4 +41,6 @@ export type HealthFood = {
       }>
     | null;
   detail_url: string | null;
+  recognition_nos?: string[] | null; // 개별인정형 원료 인정번호
+  api_listed?: boolean | null; // false = 식약처 목록에서 빠짐(생산 중단·철회 추정)
 };
