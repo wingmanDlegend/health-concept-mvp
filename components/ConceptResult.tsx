@@ -107,7 +107,28 @@ export default function ConceptResult({
       body: JSON.stringify({ facts: narrativeFacts(data) }),
     })
       .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
-      .then((b) => alive && (setNarr(b.narrative), setNarrState("done")))
+      .then((b) => {
+        if (!alive) return;
+        // AI가 내부 번호(c1 등)로 부른 경우 방향 이름으로 바꾼다
+        const labels = new Map(data.concepts.map((c) => [c.id, c.label]));
+        const fix = (t: string) =>
+          t.replace(/\(?\b(c\d)\b\)?(\s*콘셉트)?/g, (m, id) => (labels.has(id) ? `'${labels.get(id)}'` : m)).replace(/''+/g, "'");
+        const n: Narrative = b.narrative;
+        setNarr({
+          concepts: n.concepts.map((c) => ({
+            ...c,
+            oneLiner: fix(c.oneLiner),
+            customer: fix(c.customer),
+            buyReason: fix(c.buyReason),
+            differentiation: fix(c.differentiation),
+            changeSpec: fix(c.changeSpec),
+          })),
+          decision: n.decision
+            ? { whyNow: fix(n.decision.whyNow), counter: fix(n.decision.counter), changeIf: fix(n.decision.changeIf) }
+            : null,
+        });
+        setNarrState("done");
+      })
       .catch(() => alive && setNarrState("error"));
     return () => {
       alive = false;
