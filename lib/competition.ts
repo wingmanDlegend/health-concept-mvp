@@ -59,6 +59,7 @@ export type Concept = {
   id: string;
   signature: string; // 핵심 원료 (분류 기준)
   variant: "all" | "single" | "complex"; // 단일형·복합형 구분이 기준일 때
+  shape: string | null; // 제형으로 나눈 경우
   label: string; // 사실 기반 이름 (예: "회화나무열매추출물 중심")
   size: Ratio; // 직접 경쟁군 중 이 콘셉트 제품
   basis: string[]; // 분류 근거 (사실)
@@ -493,7 +494,7 @@ function buildConcepts(
 ): { concepts: Concept[]; unclassified: number } {
   if (N === 0) return { concepts: [], unclassified: 0 };
   const minSize = Math.max(5, Math.ceil(N * 0.05));
-  const groups: { signature: string; variant: Concept["variant"]; members: Product[] }[] = [];
+  const groups: { signature: string; variant: Concept["variant"]; shape?: string; members: Product[] }[] = [];
 
   const candidates = lifts
     .filter((x) => x.inGroup.n >= minSize && (!BASIC.test(x.name) || focus.includes(x.name)))
@@ -524,6 +525,19 @@ function buildConcepts(
       if (members.length >= minSize) groups.push({ signature, variant: "all", members });
     }
   }
+  // 방향이 하나뿐이면 제형으로 한 번 더 나눈다 (예: 크레아틴 단일형 → 분말 / 정)
+  if (groups.length === 1 && groups[0].members.length >= 20) {
+    const g = groups[0];
+    const byShape = new Map<string, Product[]>();
+    for (const p of g.members) {
+      const k = p.product_shape ?? "미상";
+      byShape.set(k, [...(byShape.get(k) ?? []), p]);
+    }
+    const big = [...byShape.entries()].filter(([k, v]) => k !== "미상" && v.length >= minSize).sort((a, b) => b[1].length - a[1].length);
+    if (big.length >= 2) {
+      groups.splice(0, 1, ...big.map(([shape, members]) => ({ signature: g.signature, variant: g.variant, shape, members })));
+    }
+  }
   const kept = groups.slice(0, 4);
   const classified = new Set(kept.flatMap((g) => g.members.map((p) => p.id)));
   const indicators = learnIndicators(direct, ingSets);
@@ -532,7 +546,7 @@ function buildConcepts(
 }
 
 function describe(
-  g: { signature: string; variant: Concept["variant"]; members: Product[] },
+  g: { signature: string; variant: Concept["variant"]; shape?: string; members: Product[] },
   id: string,
   direct: Product[],
   ingSets: Map<number, string[]>,
@@ -575,8 +589,9 @@ function describe(
 
   // 이름 (사실 기반)
   const sig = g.signature;
-  const label =
+  const baseLabel =
     g.variant === "single" ? `${sig} 단일형` : g.variant === "complex" ? `${sig} 복합형${companions[0] ? ` (주로 ${companions[0].name} 함께)` : ""}` : `${sig} 중심`;
+  const label = g.shape ? `${baseLabel} · ${g.shape}` : baseLabel;
 
   // 분류 근거
   const sigLift = lifts.find((x) => x.name === sig);
@@ -584,6 +599,7 @@ function describe(
     g.variant === "all"
       ? `이 콘셉트의 모든 제품에 ${sig}가 들어 있고, 여러 특징 원료를 함께 쓴 제품은 시장 대비 가장 특징적인 원료(${sig})로 분류했어요.`
       : `${sig}가 든 제품 중 ${g.variant === "single" ? "기능성 원료가 이것 하나뿐인 제품(단일형)" : "다른 기능성 원료를 함께 쓴 제품(복합형)"}이에요.`,
+    g.shape ? `같은 구성 안에서 제형(${g.shape})으로 나눈 방향이에요.` : "",
     sigLift
       ? `${sig}: 직접 경쟁군 ${pctText(sigLift.inGroup)} · 시장 전체 ${pctText(sigLift.market)} → 시장 대비 ${sigLift.lift.toFixed(1)}배`
       : "",
@@ -653,7 +669,7 @@ function describe(
   const directShape = new Map<string, number>();
   for (const p of direct) directShape.set(p.product_shape ?? "미상", (directShape.get(p.product_shape ?? "미상") ?? 0) + 1);
   for (const [shape, dn] of directShape) {
-    if (shape === "미상" || !(shape in SHAPE_MARKET)) continue;
+    if (g.shape || shape === "미상" || !(shape in SHAPE_MARKET)) continue;
     const k = forms.find((x) => x.name === shape)?.used.n ?? M.filter((p) => p.product_shape === shape).length;
     if (dn / N >= 0.1 && k / n < 0.05 && N > n)
       differentiation.push(`${shape} 제형은 직접 경쟁군 ${pctText({ n: dn, of: N })}에서 쓰이지만 이 콘셉트에서는 ${n}개 중 ${k}개뿐이에요.`);
@@ -703,6 +719,7 @@ function describe(
     id,
     signature: sig,
     variant: g.variant,
+    shape: g.shape ?? null,
     label,
     size: { n, of: N },
     basis,
@@ -770,9 +787,12 @@ function position(amount: string, std: Standard): string | null {
 
 export async function attachDemand(a: Analysis): Promise<void> {
   const term = a.scope.definingTerms[0] ?? a.scope.need.functionTags[0]?.split(" ")[0] ?? null;
+  const SHAPE_WORD: Record<string, string> = { 분말: "분말", 정: "알약", 캡슐: "캡슐", 젤리: "젤리", 액상: "음료", 환: "환" };
   const groups = a.concepts.map((c) => {
     const s = shortName(c.signature);
-    if (term && !s.includes(term)) return { name: c.id, keywords: [`${term} ${s}`, `${s} ${term}`], kind: "concept" as const };
+    if (c.shape && SHAPE_WORD[c.shape]) return { name: c.id, keywords: [`${s} ${SHAPE_WORD[c.shape]}`], kind: "concept" as const };
+    if (term && !s.includes(term) && !term.includes(s)) return { name: c.id, keywords: [`${term} ${s}`, `${s} ${term}`], kind: "concept" as const };
+    if (c.variant === "complex" && c.companions[0]) return { name: c.id, keywords: [`${s} ${shortName(c.companions[0].name)}`], kind: "concept" as const };
     return { name: c.id, keywords: [s], kind: "ingredient-general" as const };
   });
   if (groups.length === 0) return;

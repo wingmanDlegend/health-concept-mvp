@@ -75,20 +75,28 @@ function normalize(idea: string, p: any, source: "ai" | "rule"): Scope {
   // 성별과 맞지 않는 갱년기 태그는 버린다
   if (gender === "female") tags = tags.filter((t) => t !== "갱년기 남성" && t !== "전립선");
   if (gender === "male") tags = tags.filter((t) => !["갱년기 여성", "월경 전 상태", "질 건강"].includes(t));
-  const focus = strArr(p?.ingredient_focus, 3).filter((x) => idea.replace(/\s/g, "").includes(x.replace(/\s/g, "")));
+  const flat = idea.replace(/\s/g, "");
+  const inIdea = (x: string) => x.length >= 2 && flat.includes(x.replace(/\s/g, ""));
+  const focus = strArr(p?.ingredient_focus, 3).filter(inIdea);
+  // 아이디어에 없는 말을 지어내지 않도록: 대상·사용자 표현·정의어는 아이디어 문장에 실제로 있는 말만 남긴다
+  const rawLabel = typeof p?.target?.label === "string" ? p.target.label.slice(0, 30) : null;
+  const label = rawLabel && rawLabel.split(/[\s,·/]+/).some(inIdea) ? rawLabel : null;
+  const phrase = typeof p?.need?.user_phrase === "string" && inIdea(p.need.user_phrase) ? p.need.user_phrase.slice(0, 30) : null;
+  const defining = strArr(p?.defining_terms, 3).filter(inIdea).filter((t) => !focus.includes(t)).slice(0, 2);
+  const age = typeof p?.target?.age === "string" && /\d/.test(idea) ? p.target.age.slice(0, 20) : null;
   return {
     idea,
     target: {
-      label: typeof p?.target?.label === "string" ? p.target.label.slice(0, 30) : null,
+      label,
       gender,
-      age: typeof p?.target?.age === "string" ? p.target.age.slice(0, 20) : null,
+      age,
     },
     need: {
-      userPhrase: typeof p?.need?.user_phrase === "string" ? p.need.user_phrase.slice(0, 30) : null,
+      userPhrase: phrase,
       functionTags: tags,
     },
-    conditions: strArr(p?.conditions, 5),
-    definingTerms: strArr(p?.defining_terms, 2),
+    conditions: strArr(p?.conditions, 5).filter((c) => c.split(/\s+/).some(inIdea)),
+    definingTerms: defining,
     ingredientFocus: focus,
     exploreKeywords: strArr(p?.explore_keywords, 6),
     source,

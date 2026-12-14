@@ -146,12 +146,12 @@ async function loadChanges(): Promise<Change[]> {
     .filter((r) => Math.max(r.recent, r.base) >= 3);
   const ups = rows.filter((r) => r.delta > 0 && (r.pct ?? 0) >= 25).sort((a, b) => b.delta - a.delta);
   const downs = rows.filter((r) => r.delta < 0 && (r.pct ?? 0) <= -20).sort((a, b) => a.delta - b.delta);
-  const picked = [...ups.slice(0, downs.length ? 2 : 3), ...downs.slice(0, 1)].slice(0, 3);
 
-  const out: Change[] = [];
-  for (const p of picked) {
-    const products = await productsFor(p.keyword, w.baseFrom);
+  // 후보를 실제 제품 목록으로 다시 세어, 같은 방향·크기로 확인된 것만 고른다
+  const build = async (p: (typeof rows)[number]): Promise<Change | null> => {
+    const products = (await productsFor(p.keyword, w.baseFrom)).filter((r) => r.api_listed !== false && !/수출/.test(r.product_name));
     const seg = segmentize(products, w, p.keyword);
+    const pct = seg.total.baseAvg >= 1 ? Math.round((seg.total.recentAvg / seg.total.baseAvg - 1) * 100) : null;
     const base: Omit<Change, "question" | "href"> = {
       keyword: p.keyword,
       window: w,
@@ -159,20 +159,26 @@ async function loadChanges(): Promise<Change[]> {
       recentAvg: seg.total.recentAvg,
       baseAvg: seg.total.baseAvg,
       delta: seg.total.delta,
-      pct: seg.total.baseAvg >= 1 ? Math.round((seg.total.recentAvg / seg.total.baseAvg - 1) * 100) : null,
+      pct,
       demandPct: p.demandPct,
       segments: seg.segments,
       shapes: seg.shapes,
       driver: seg.driver,
       topCompanion: seg.topCompanion,
     };
-    out.push({
+    return {
       ...base,
       question: question(base),
       href: `/trend/${encodeURIComponent(p.keyword)}?from=${w.baseFrom}&recent=${w.recentFrom}&to=${w.to}`,
-    });
-  }
+    };
+  };
+  const upOk = (c: Change | null) => !!c && c.delta >= 1 && (c.pct == null || c.pct >= 25);
+  const downOk = (c: Change | null) => !!c && c.delta <= -1 && c.pct != null && c.pct <= -20;
+  const upC = (await Promise.all(ups.slice(0, 5).map(build))).filter(upOk) as Change[];
+  const downC = (await Promise.all(downs.slice(0, 3).map(build))).filter(downOk) as Change[];
+  const out = [...upC.slice(0, downC.length ? 2 : 3), ...downC.slice(0, 1)];
+  if (out.length < 3) out.push(...upC.slice(out.filter((c) => c.delta > 0).length, out.filter((c) => c.delta > 0).length + 3 - out.length));
   return out;
 }
 
-export const getChanges = unstable_cache(loadChanges, ["changes-v1"], { revalidate: 3600 });
+export const getChanges = unstable_cache(loadChanges, ["changes-v2"], { revalidate: 3600 });
