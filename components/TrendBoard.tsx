@@ -3,6 +3,8 @@ import type { Signal, Recognition, SignalStatus } from "@/lib/market";
 import AnalyzeButton from "./AnalyzeButton";
 import Sparkline from "./Sparkline";
 import SignalPill, { Delta } from "./SignalPill";
+import MonthChanges from "./MonthChanges";
+import type { Change } from "@/lib/changes";
 
 const fmt = (n: number) => n.toLocaleString("ko-KR");
 const pct1 = (f: number) => `${(f * 100).toFixed(1)}%`;
@@ -32,11 +34,13 @@ export default function TrendBoard({
   stale = false,
   signals = [],
   recognitions = [],
+  changes = [],
 }: {
   trends: Trends | null;
   stale?: boolean;
   signals?: Signal[];
   recognitions?: Recognition[];
+  changes?: Change[];
 }) {
   if (!trends) {
     return (
@@ -72,6 +76,9 @@ export default function TrendBoard({
         비교했어요. 밑줄 친 원료·기능성을 누르면 그 내용으로 바로 분석해요.
       </p>
 
+      <MonthChanges changes={changes} />
+
+      <h3 className="mt-16 text-[1.25rem] font-extrabold tracking-[-0.01em] sm:text-[1.375rem]">전체 신고 흐름</h3>
       <MonthlyChart trends={t} change={change} />
 
       <div className="mt-16 grid gap-x-14 gap-y-16 md:grid-cols-2">

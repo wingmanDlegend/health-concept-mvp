@@ -2,6 +2,7 @@ import Analyzer from "@/components/Analyzer";
 import TrendBoard from "@/components/TrendBoard";
 import { getTrendsForPage } from "@/lib/trends";
 import { getSignals, getTopRecognitions } from "@/lib/market";
+import { getChanges } from "@/lib/changes";
 
 // 페이지는 열릴 때마다 새로 그린다. 무거운 동향 집계는 데이터가 바뀌었을 때만 다시 한다 (lib/trends.ts).
 export const dynamic = "force-dynamic";
@@ -16,12 +17,22 @@ const krTime = (iso: string) => {
   return fmtDay(d) === fmtDay(now) ? `오늘 ${hm}` : `${fmtDay(d).replace(/\.$/, "")} ${hm}`;
 };
 
-export default async function Page({ searchParams }: { searchParams?: { q?: string } }) {
-  const [{ version, trends, stale }, signals, recognitions] = await Promise.all([
+export default async function Page({
+  searchParams,
+}: {
+  searchParams?: { q?: string; focus?: string; seg?: string; from?: string };
+}) {
+  const [{ version, trends, stale }, signals, recognitions, changes] = await Promise.all([
     getTrendsForPage(),
     getSignals().catch((e) => (console.error("[page] signals", e), [])),
     getTopRecognitions().catch((e) => (console.error("[page] recognitions", e), [])),
+    getChanges().catch((e) => (console.error("[page] changes", e), [])),
   ]);
+  const carried = {
+    focus: typeof searchParams?.focus === "string" ? searchParams.focus.slice(0, 30) : undefined,
+    seg: searchParams?.seg === "single" || searchParams?.seg === "complex" ? searchParams.seg : undefined,
+    from: typeof searchParams?.from === "string" && /^\d{4}-\d{2}-01$/.test(searchParams.from) ? searchParams.from : undefined,
+  };
   const q = typeof searchParams?.q === "string" ? searchParams.q.slice(0, 200) : "";
 
   return (
@@ -36,7 +47,7 @@ export default async function Page({ searchParams }: { searchParams?: { q?: stri
             <span className="hidden truncate text-xs font-medium text-muted sm:inline">건강기능식품 분석 플랫폼</span>
           </a>
           <nav aria-label="주요 메뉴" className="flex items-center gap-1 text-sm font-semibold">
-            <a href="#analyze" className="rounded-md px-2.5 py-1.5 hover:bg-white">컨셉 분석</a>
+            <a href="#analyze" className="rounded-md px-2.5 py-1.5 hover:bg-white">기획 방향 분석</a>
             <a href="#trends" className="rounded-md px-2.5 py-1.5 hover:bg-white">시장 동향</a>
             {version && (
               <span
@@ -55,9 +66,10 @@ export default async function Page({ searchParams }: { searchParams?: { q?: stri
       <main className="mx-auto max-w-5xl px-5 pb-24 sm:px-8">
         <Analyzer
           initialQuery={q}
+          initialCarried={carried.focus || carried.seg || carried.from ? carried : null}
           trending={trends?.risingNutrients.slice(0, 4).map((c) => c.name) ?? []}
         />
-        <TrendBoard trends={trends} stale={stale} signals={signals} recognitions={recognitions} />
+        <TrendBoard trends={trends} stale={stale} signals={signals} recognitions={recognitions} changes={changes} />
       </main>
 
       <footer className="border-t border-rule">

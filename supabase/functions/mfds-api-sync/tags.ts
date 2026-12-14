@@ -3,7 +3,7 @@
 // 2026-12-14 기존 홈페이지 태그와 대조해 규칙을 맞췄다. 영양소 기능 문구는 태그로 세지 않는다.
 // 의존성 없는 순수 TS (Deno·Node 공용).
 
-const RULES: Array<[tag: string, re: RegExp]> = [
+export const FUNCTION_TAG_RULES: Array<[tag: string, re: RegExp]> = [
   ["장 건강", /배변|장 ?건강|유익균|유해균|장내/],
   ["혈행", /혈행|혈액 ?흐름|혈소판/],
   ["기억력·인지", /기억력|인지/],
@@ -50,5 +50,5 @@ export function deriveFunctionTags(text: string | null | undefined): string[] {
     .filter((c) => /도움|개선|감소|증진/.test(c) && !/필요\s*(함|하다)?\s*$/.test(c));
   if (clauses.length === 0) return [];
   const claims = clauses.join(" ");
-  return RULES.filter(([, re]) => re.test(claims)).map(([tag]) => tag);
+  return FUNCTION_TAG_RULES.filter(([, re]) => re.test(claims)).map(([tag]) => tag);
 }
