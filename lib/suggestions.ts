@@ -48,11 +48,15 @@ async function detail(s: Signal): Promise<Pick | null> {
   const t = seg.total;
   const supplyPct = t.baseAvg >= 1 ? Math.round((t.recentAvg / t.baseAvg - 1) * 100) : null;
   const demand = s.demandPct ?? 0;
-  // 성장 신호: 검색이 늘었거나(10% 이상), 신고가 크게 늘면서 검색이 줄지 않은 경우
+  // 성장 신호 (판매 자료가 없어 검색과 신고만 쓴다)
+  // - 동반 성장: 검색 +5% 이상, 신고 +10% 이상
+  // - 수요가 공급보다 빠름: 검색 +5% 이상인데 신고는 늘지 않음 (빈자리 후보)
+  // - 신고 급증: 신고 +25% 이상, 최근 3개월 6건 이상, 검색은 크게 줄지 않음(-12% 이내)
   let signal: Suggestion["signal"] | null = null;
-  if (demand >= 10 && (supplyPct ?? 0) >= 10) signal = "수요·공급 동반 성장";
-  else if (demand >= 10) signal = "수요가 공급보다 빠름";
-  else if (demand >= 0 && (supplyPct ?? 0) >= 40 && t.recentN >= 6) signal = "신고 급증";
+  const sp = supplyPct ?? 0;
+  if (demand >= 5 && sp >= 10) signal = "수요·공급 동반 성장";
+  else if (demand >= 5 && sp < 10) signal = "수요가 공급보다 빠름";
+  else if (demand >= -12 && sp >= 25 && t.recentN >= 6) signal = "신고 급증";
   if (!signal) return null;
 
   const recent = rows.filter(seg.inRecent);
@@ -70,12 +74,23 @@ async function detail(s: Signal): Promise<Pick | null> {
     return best && best[1] / Math.max(vals.length, 1) >= 0.4 ? best[0] : null;
   };
   const shape = top(scoped.map((r) => r.product_shape));
-  const tag = top(scoped.flatMap((r) => (r.functionality ?? "").split(",").map((x) => x.trim()).filter(Boolean).slice(0, 1)));
+  // 가장 많이 표시한 기능성, 가장 많이 함께 쓴 원료 (제품의 30% 이상일 때만)
+  const most = (lists: string[][]) => {
+    const m = new Map<string, number>();
+    for (const l of lists) for (const v of new Set(l)) m.set(v, (m.get(v) ?? 0) + 1);
+    const best = [...m.entries()].sort((a, b) => b[1] - a[1])[0];
+    return best && best[1] / Math.max(lists.length, 1) >= 0.3 ? best[0] : null;
+  };
+  const tag = most(scoped.map((r) => (r.functionality ?? "").split(",").map((x) => x.trim()).filter(Boolean)));
   const kw = canonicalIngredient(s.keyword);
   const companion =
     segKey === "single"
       ? null
-      : top(scoped.map((r) => (r.functional_ingredients ?? []).map(canonicalIngredient).find((i) => i && i !== kw && !i.includes(s.keyword)) ?? null));
+      : most(
+          scoped.map((r) =>
+            (r.functional_ingredients ?? []).map(canonicalIngredient).filter((i) => i && i !== kw && !i.includes(s.keyword))
+          )
+        );
 
   return {
     s,
@@ -170,13 +185,15 @@ async function phrase(picks: Pick[]): Promise<{ concept: string; target: string 
 
 async function load(): Promise<Suggestion[]> {
   const signals = await getSignals();
-  const score = (s: Signal) => (s.demandPct ?? -100) + Math.min(s.hfPct ?? 0, 200) * 0.5;
   const candidates = signals
-    .filter((s) => s.status !== "overheated" && s.status !== "cooling" && s.demandPct != null && s.demandPct >= 0)
-    .filter((s) => s.hfRecent >= 1)
-    .sort((a, b) => score(b) - score(a))
-    .slice(0, 8);
-  const picks = (await Promise.all(candidates.map((s) => detail(s).catch(() => null)))).filter((p): p is Pick => !!p).slice(0, 4);
+    .filter((s) => s.demandPct != null && s.demandPct >= -12)
+    .filter((s) => s.hfRecent >= 1 || (s.hfPct ?? 0) < 0)
+    .slice(0, 16);
+  const order: Record<Suggestion["signal"], number> = { "수요·공급 동반 성장": 0, "수요가 공급보다 빠름": 1, "신고 급증": 2 };
+  const picks = (await Promise.all(candidates.map((s) => detail(s).catch(() => null))))
+    .filter((p): p is Pick => !!p)
+    .sort((a, b) => order[a.signal] - order[b.signal] || (b.s.demandPct ?? 0) - (a.s.demandPct ?? 0))
+    .slice(0, 4);
   if (picks.length === 0) return [];
   const ai = await phrase(picks);
   const words = ai ?? picks.map((p) => ({ concept: ruleConcept(p), target: null }));
@@ -204,7 +221,7 @@ async function load(): Promise<Suggestion[]> {
 
 /** 자료가 하루 한두 번 바뀌므로 6시간 캐시. 달이 바뀌면 새로 만든다. */
 export function getSuggestions(): Promise<Suggestion[]> {
-  return unstable_cache(load, ["suggestions-v1", currentWindow().to], { revalidate: 21600 })();
+  return unstable_cache(load, ["suggestions-v2", currentWindow().to], { revalidate: 21600 })();
 }
 
 export function suggestionPeriod(): string {
