@@ -110,8 +110,8 @@ async function detail(s: Signal): Promise<Pick | null> {
 function ruleConcept(p: Pick): string {
   const parts = [
     p.tag ? `${p.tag}을 위한` : null,
-    p.s.keyword,
-    p.seg === "single" ? "단일" : p.companion ? `+ ${p.companion}` : null,
+    p.companion ? `${p.s.keyword}·${p.companion}` : p.s.keyword,
+    p.seg === "single" ? "단일" : null,
     p.shape ? SHAPE_WORD[p.shape] ?? p.shape : null,
     "제품",
   ];
@@ -136,7 +136,10 @@ async function phrase(picks: Pick[]): Promise<{ concept: string; target: string 
 - segment가 단일 원료면 다른 기능성 원료를 더하지 않습니다. common_companion이 있을 때만 그 원료를 함께 씁니다.
 - common_form, common_function_claim이 있으면 반영합니다. 없는 효능을 지어내지 않고, 식약처 기능성 표현을 넘는 말(치료, 예방 등)을 쓰지 않습니다.
 - target은 그 기능성을 찾을 법한 고객을 10자 안팎으로. 확실하지 않으면 null.
-- concept은 28자 이내, 명사형으로 끝냅니다. 예: "운동하는 직장인을 위한 크레아틴 단일 정제"
+- concept은 "[기능 또는 고객]을 위한 [원료] [함께 쓰는 원료가 있으면 '과/와 함께'] [제형]" 꼴의 28자 이내 명사구로 씁니다.
+  좋은 예: "운동 수행을 돕는 크레아틴 단일 분말", "근육 이완을 위한 마그네슘·비타민B6 액상", "콜레스테롤 관리를 위한 분리대두단백 분말"
+  나쁜 예: "마그네슘, 비타민B6 액상"(무엇을 위한 제품인지 없음), "단백질, 분리대두단백 분말"(원료 나열)
+- 기능은 common_function_claim을 우선 쓰고, 없으면 원료의 대표 기능성을 식약처 표현 범위에서 씁니다.
 - answer 도구로 제출합니다.`;
   try {
     const res = await client.messages.create({
@@ -171,7 +174,10 @@ async function phrase(picks: Pick[]): Promise<{ concept: string; target: string 
     return picks.map((p, i) => {
       const it = items.find((x) => x?.i === i);
       const concept = typeof it?.concept === "string" ? it.concept.trim().slice(0, 40) : "";
-      const ok = concept && concept.replace(/\s/g, "").includes(p.s.keyword.replace(/\s/g, ""));
+      const flat = concept.replace(/\s/g, "");
+      // 원료 이름(또는 함께 쓰는 원료)이 들어 있고, 무엇을 위한 제품인지가 드러나야 한다
+      const named = flat.includes(p.s.keyword.replace(/\s/g, "")) || (!!p.companion && flat.includes(p.companion.replace(/\s/g, "")));
+      const ok = concept && named && /위한|돕는|케어|관리|건강/.test(concept) && !/,/.test(concept);
       return {
         concept: ok ? concept : ruleConcept(p),
         target: ok && typeof it?.target === "string" ? it.target.trim().slice(0, 20) : null,
@@ -221,7 +227,7 @@ async function load(): Promise<Suggestion[]> {
 
 /** 자료가 하루 한두 번 바뀌므로 6시간 캐시. 달이 바뀌면 새로 만든다. */
 export function getSuggestions(): Promise<Suggestion[]> {
-  return unstable_cache(load, ["suggestions-v2", currentWindow().to], { revalidate: 21600 })();
+  return unstable_cache(load, ["suggestions-v3", currentWindow().to], { revalidate: 21600 })();
 }
 
 export function suggestionPeriod(): string {
