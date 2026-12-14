@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { parseScope } from "@/lib/scope";
+import { unstable_cache } from "next/cache";
+import { parseScope, ruleScope, type Scope } from "@/lib/scope";
 import { analyzeIdea, attachDemand, attachRetailAndRecognitions, decide } from "@/lib/competition";
 import { canonicalIngredient } from "@/lib/ingredient-names";
 
@@ -13,6 +14,26 @@ export const maxDuration = 60;
  *
  * 시장 동향에서 넘어온 경우 focus(원료)·seg(단일형/복합형)·from(기간 시작)을 유지한다.
  */
+/** 같은 아이디어 문장은 AI에 다시 묻지 않는다 (7일). AI 실패로 규칙만 쓴 결과는 저장하지 않는다. */
+const cachedScope = unstable_cache(
+  async (idea: string): Promise<Scope> => {
+    const s = await parseScope(idea);
+    if (s.source !== "ai") throw new Error("규칙 결과는 저장하지 않음");
+    return s;
+  },
+  ["scope-v1"],
+  { revalidate: 604800 }
+);
+
+async function getScope(idea: string): Promise<Scope> {
+  try {
+    // 캐시된 객체를 고치지 않도록 복사해서 쓴다
+    return structuredClone(await cachedScope(idea));
+  } catch {
+    return parseScope(idea).catch(() => ruleScope(idea));
+  }
+}
+
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
@@ -23,7 +44,7 @@ export async function POST(req: NextRequest) {
     const seg = body?.seg === "single" || body?.seg === "complex" ? body.seg : null;
     const from = typeof body?.from === "string" && /^\d{4}-\d{2}-01$/.test(body.from) ? body.from : null;
 
-    const scope = await parseScope(idea);
+    const scope = await getScope(idea);
     if (focus) {
       // 시장 동향에서 고른 원료가 경쟁군 기준이 된다
       scope.ingredientFocus = [canonicalIngredient(focus)];

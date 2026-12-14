@@ -91,49 +91,48 @@ export default function ConceptResult({
   }, [data]);
   const [selected, setSelected] = useState<string | null>(ordered[0]?.id ?? null);
   const [narr, setNarr] = useState<Narrative | null>(null);
-  const [narrState, setNarrState] = useState<"loading" | "done" | "error">("loading");
+  const [narrState, setNarrState] = useState<"idle" | "loading" | "done" | "error">("idle");
 
+  // AI 서술은 누를 때만 만든다 (토큰 절약). 새 분석이 오면 다시 비운다.
   useEffect(() => {
-    let alive = true;
     setNarr(null);
-    setNarrState("loading");
-    if (data.concepts.length === 0) {
-      setNarrState("error");
-      return;
-    }
-    fetch("/api/narrative", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ facts: narrativeFacts(data) }),
-    })
-      .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
-      .then((b) => {
-        if (!alive) return;
-        // AI가 내부 번호(c1 등)로 부른 경우 방향 이름으로 바꾼다
-        const labels = new Map(data.concepts.map((c) => [c.id, c.label]));
-        const fix = (t: string) =>
-          t.replace(/\(?\b(c\d)\b\)?(\s*콘셉트)?/g, (m, id) => (labels.has(id) ? `'${labels.get(id)}'` : m)).replace(/''+/g, "'");
-        const n: Narrative = b.narrative;
-        setNarr({
-          concepts: n.concepts.map((c) => ({
-            ...c,
-            oneLiner: fix(c.oneLiner),
-            customer: fix(c.customer),
-            buyReason: fix(c.buyReason),
-            differentiation: fix(c.differentiation),
-            changeSpec: fix(c.changeSpec),
-          })),
-          decision: n.decision
-            ? { whyNow: fix(n.decision.whyNow), counter: fix(n.decision.counter), changeIf: fix(n.decision.changeIf) }
-            : null,
-        });
-        setNarrState("done");
-      })
-      .catch(() => alive && setNarrState("error"));
-    return () => {
-      alive = false;
-    };
+    setNarrState("idle");
   }, [data]);
+
+  async function loadNarrative() {
+    if (narrState === "loading" || data.concepts.length === 0) return;
+    setNarrState("loading");
+    try {
+      const r = await fetch("/api/narrative", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ facts: narrativeFacts(data) }),
+      });
+      if (!r.ok) throw new Error(String(r.status));
+      const b = await r.json();
+      // AI가 내부 번호(c1 등)로 부른 경우 방향 이름으로 바꾼다
+      const labels = new Map(data.concepts.map((c) => [c.id, c.label]));
+      const fix = (t: string) =>
+        t.replace(/\(?\b(c\d)\b\)?(\s*콘셉트)?/g, (m, id) => (labels.has(id) ? `'${labels.get(id)}'` : m)).replace(/''+/g, "'");
+      const n: Narrative = b.narrative;
+      setNarr({
+        concepts: n.concepts.map((c) => ({
+          ...c,
+          oneLiner: fix(c.oneLiner),
+          customer: fix(c.customer),
+          buyReason: fix(c.buyReason),
+          differentiation: fix(c.differentiation),
+          changeSpec: fix(c.changeSpec),
+        })),
+        decision: n.decision
+          ? { whyNow: fix(n.decision.whyNow), counter: fix(n.decision.counter), changeIf: fix(n.decision.changeIf) }
+          : null,
+      });
+      setNarrState("done");
+    } catch {
+      setNarrState("error");
+    }
+  }
 
   const nOf = (id: string): ConceptNarrative | undefined => narr?.concepts.find((c) => c.id === id);
   const sel = ordered.find((c) => c.id === selected) ?? null;
@@ -304,11 +303,7 @@ export default function ConceptResult({
           </p>
         ) : (
           <>
-            <p className="mt-3 text-[13px] text-muted">
-              <AiTag /> 표시가 있는 칸은 AI가 사실을 바탕으로 쓴 제안이고, 나머지는 데이터에서 계산한 값이에요.
-              {narrState === "loading" && " AI 제안을 쓰는 중이에요…"}
-              {narrState === "error" && " AI 제안을 받지 못해 데이터 값만 보여 드려요."}
-            </p>
+            <AiPanel state={narrState} onLoad={loadNarrative} />
             <div className="mt-3 overflow-x-auto rounded-xl border border-rule bg-white">
               <table className="w-full min-w-[920px] border-collapse text-left text-[14px]">
                 <thead>
@@ -403,7 +398,9 @@ export default function ConceptResult({
 
       {sel && <ConceptDetail key={sel.id} c={sel} n={nOf(sel.id)} idea={scope.idea} />}
 
-      {data.decisions.length > 0 && <DecisionSection data={data} ordered={ordered} narr={narr} narrState={narrState} />}
+      {data.decisions.length > 0 && (
+        <DecisionSection data={data} ordered={ordered} narr={narr} narrState={narrState} onLoad={loadNarrative} />
+      )}
 
       {sel && <PlanSection key={`plan-${sel.id}`} data={data} c={sel} />}
 
@@ -424,6 +421,32 @@ export default function ConceptResult({
         </p>
       </section>
     </article>
+  );
+}
+
+/* ───────── AI 분석 결과 버튼 ───────── */
+
+function AiPanel({ state, onLoad }: { state: "idle" | "loading" | "done" | "error"; onLoad: () => void }) {
+  if (state === "done") {
+    return (
+      <p className="mt-3 text-[13px] text-muted">
+        <AiTag /> 표시가 있는 칸은 AI가 사실을 바탕으로 쓴 제안이고, 나머지는 데이터에서 계산한 값이에요.
+      </p>
+    );
+  }
+  return (
+    <div className="mt-4 flex flex-col gap-3 rounded-xl border border-dashed border-[#d9b46a] bg-[#fdf8ec] p-4 sm:flex-row sm:items-center sm:justify-between">
+      <p className="text-[14px] leading-relaxed">
+        <b>지금 보이는 값은 모두 데이터에서 계산한 결과예요.</b>
+        <span className="block text-[13px] text-muted">
+          AI 분석을 열면 방향마다 콘셉트 설명, 주요 고객과 구매 이유, 차별화 지점, 투자 판단 이유를 정리해 드려요.
+          {state === "error" && " 방금은 받지 못했어요. 다시 눌러 주세요."}
+        </span>
+      </p>
+      <button type="button" onClick={onLoad} disabled={state === "loading"} className={`${btnPrimary} shrink-0`}>
+        {state === "loading" ? "AI가 정리하는 중…" : "AI 분석 결과 확인하기"}
+      </button>
+    </div>
   );
 }
 
@@ -557,7 +580,7 @@ function ConceptDetail({ c, n, idea }: { c: Concept; n?: ConceptNarrative; idea:
             <p className="text-[13px] font-bold text-muted">
               우리가 바꿀 사양 <AiTag />
             </p>
-            <p className="mt-1 text-[14px]">{n?.changeSpec || "AI 제안을 기다리는 중이거나 받지 못했어요. 아래 사양 검토를 참고하세요."}</p>
+            <p className="mt-1 text-[14px]">{n?.changeSpec || "위쪽 'AI 분석 결과 확인하기'를 누르면 채워져요. 그 전에는 아래 사양 검토를 참고하세요."}</p>
           </div>
         </div>
       </div>
@@ -671,11 +694,13 @@ function DecisionSection({
   ordered,
   narr,
   narrState,
+  onLoad,
 }: {
   data: Analysis;
   ordered: Concept[];
   narr: Narrative | null;
   narrState: string;
+  onLoad: () => void;
 }) {
   const [first, second] = data.decisions;
   const byId = new Map(ordered.map((c) => [c.id, c]));
@@ -736,7 +761,15 @@ function DecisionSection({
           </dl>
         ) : (
           <p className="mt-2 text-[14px] text-muted">
-            {narrState === "loading" ? "AI가 판단 이유를 쓰는 중이에요…" : "AI 판단 이유를 받지 못했어요. 위 사실 항목으로 판단해 주세요."}
+            {narrState === "loading" ? (
+              "AI가 판단 이유를 쓰는 중이에요…"
+            ) : narrState === "error" ? (
+              "AI 판단 이유를 받지 못했어요. 위 사실 항목으로 판단해 주세요."
+            ) : (
+              <button type="button" onClick={onLoad} className={btnPrimary}>
+                AI 분석 결과 확인하기
+              </button>
+            )}
           </p>
         )}
       </div>
@@ -797,7 +830,7 @@ function PlanSection({ data, c }: { data: Analysis; c: Concept }) {
       {!plan ? (
         <div className="mt-4">
           <button type="button" onClick={make} disabled={state === "loading"} className={btnPrimary}>
-            {state === "loading" ? "기획안 쓰는 중…" : "이 방향으로 기획안 만들기"}
+            {state === "loading" ? "AI가 기획안을 쓰는 중…" : "AI 기획안 확인하기"}
           </button>
           {state === "error" && <p className="mt-2 text-sm text-[#a33a1d]">기획안을 만들지 못했어요. 다시 눌러 주세요.</p>}
         </div>
@@ -814,9 +847,6 @@ function PlanSection({ data, c }: { data: Analysis; c: Concept }) {
               </div>
             ))}
           </dl>
-          <button type="button" onClick={make} className={`${btnGhost} mt-4`}>
-            다시 쓰기
-          </button>
         </div>
       )}
     </section>
