@@ -182,7 +182,7 @@ export default function ConceptResult({
                 {data.userPhraseFound && (
                   <span className="ml-2 text-sm text-muted">
                     식약처 기능성 원문에 이 표현이 있는 제품 {ratio(data.userPhraseFound)}
-                    {data.userPhraseFound.n === 0 && " — 표시할 수 있는 기능성 표현이 아니에요"}
+                    {data.userPhraseFound.n === 0 && " — 이 말 그대로 표시한 제품은 없어요. 표시할 때는 아래 원문 표현을 참고하세요"}
                   </span>
                 )}
               </dd>
