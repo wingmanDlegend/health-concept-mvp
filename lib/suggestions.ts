@@ -14,9 +14,15 @@ import { canonicalIngredient } from "./ingredient-names";
 
 export type Suggestion = {
   keyword: string;
-  concept: string; // 제품 콘셉트 한 줄 (분석 입력값으로 쓴다)
-  target: string | null;
+  concept: string; // 콘셉트 이름 (예: 근육 이완을 위한 마그네슘·비타민B6 액상)
+  target: string | null; // 누구에게
+  benefit: string | null; // 무엇을 (식약처 기능성 범위)
+  format: string; // 어떻게: 구성과 제형
+  pitch: string | null; // 콘셉트 설명 한두 문장 (AI)
+  why: string; // 왜 지금: 사실 문장
   signal: "수요가 공급보다 빠름" | "수요·공급 동반 성장" | "신고 급증";
+  signalLabel: string;
+  query: string; // 분석 입력값
   basis: string[]; // 사실 근거
   seg: "single" | "complex" | null;
   href: string;
@@ -118,7 +124,9 @@ function ruleConcept(p: Pick): string {
   return parts.filter(Boolean).join(" ").replace(/\s+/g, " ");
 }
 
-async function phrase(picks: Pick[]): Promise<{ concept: string; target: string | null }[] | null> {
+type Words = { concept: string; target: string | null; benefit: string | null; pitch: string | null };
+
+async function phrase(picks: Pick[]): Promise<Words[] | null> {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) return null;
   const client = new Anthropic({ apiKey });
@@ -135,7 +143,10 @@ async function phrase(picks: Pick[]): Promise<{ concept: string; target: string 
 - 주어진 원료(ingredient)를 반드시 그대로 넣습니다.
 - segment가 단일 원료면 다른 기능성 원료를 더하지 않습니다. common_companion이 있을 때만 그 원료를 함께 씁니다.
 - common_form, common_function_claim이 있으면 반영합니다. 없는 효능을 지어내지 않고, 식약처 기능성 표현을 넘는 말(치료, 예방 등)을 쓰지 않습니다.
-- target은 그 기능성을 찾을 법한 고객을 10자 안팎으로. 확실하지 않으면 null.
+- target은 그 기능성을 찾을 법한 고객을 12자 안팎으로 (예: "잠이 얕은 30~40대 직장인"). 확실하지 않으면 null.
+- benefit은 고객이 얻는 것을 식약처 기능성 표현 범위에서 15자 안팎으로 (예: "근육·신경 기능 유지").
+- pitch는 이 제품이 어떤 제품인지 상품기획자에게 설명하는 1~2문장, 70자 이내. 누가, 언제·어떻게 먹는지, 구성의 특징을 담습니다. 판매량·인기·효과 크기를 지어내지 않습니다.
+- 함께 쓰는 원료가 같은 원료의 다른 표기(예: 단백질과 분리대두단백)면 하나만 씁니다.
 - concept은 "[기능 또는 고객]을 위한 [원료] [함께 쓰는 원료가 있으면 '과/와 함께'] [제형]" 꼴의 28자 이내 명사구로 씁니다.
   좋은 예: "운동 수행을 돕는 크레아틴 단일 분말", "근육 이완을 위한 마그네슘·비타민B6 액상", "콜레스테롤 관리를 위한 분리대두단백 분말"
   나쁜 예: "마그네슘, 비타민B6 액상"(무엇을 위한 제품인지 없음), "단백질, 분리대두단백 분말"(원료 나열)
@@ -144,7 +155,7 @@ async function phrase(picks: Pick[]): Promise<{ concept: string; target: string 
   try {
     const res = await client.messages.create({
       model: process.env.ANTHROPIC_FAST_MODEL ?? "claude-haiku-4-5",
-      max_tokens: 800,
+      max_tokens: 1400,
       system,
       tools: [
         {
@@ -157,8 +168,14 @@ async function phrase(picks: Pick[]): Promise<{ concept: string; target: string 
                 type: "array",
                 items: {
                   type: "object",
-                  properties: { i: { type: "integer" }, concept: { type: "string" }, target: { type: ["string", "null"] } },
-                  required: ["i", "concept"],
+                  properties: {
+                    i: { type: "integer" },
+                    concept: { type: "string" },
+                    target: { type: ["string", "null"] },
+                    benefit: { type: ["string", "null"] },
+                    pitch: { type: "string" },
+                  },
+                  required: ["i", "concept", "pitch"],
                 },
               },
             },
@@ -178,9 +195,12 @@ async function phrase(picks: Pick[]): Promise<{ concept: string; target: string 
       // 원료 이름(또는 함께 쓰는 원료)이 들어 있고, 무엇을 위한 제품인지가 드러나야 한다
       const named = flat.includes(p.s.keyword.replace(/\s/g, "")) || (!!p.companion && flat.includes(p.companion.replace(/\s/g, "")));
       const ok = concept && named && /위한|돕는|케어|관리|건강/.test(concept) && !/,/.test(concept);
+      const str = (v: unknown, n: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, n) : null);
       return {
         concept: ok ? concept : ruleConcept(p),
-        target: ok && typeof it?.target === "string" ? it.target.trim().slice(0, 20) : null,
+        target: ok ? str(it?.target, 24) : null,
+        benefit: ok ? str(it?.benefit, 24) : p.tag,
+        pitch: ok ? str(it?.pitch, 110) : null,
       };
     });
   } catch (e) {
@@ -202,21 +222,64 @@ async function load(): Promise<Suggestion[]> {
     .slice(0, 4);
   if (picks.length === 0) return [];
   const ai = await phrase(picks);
-  const words = ai ?? picks.map((p) => ({ concept: ruleConcept(p), target: null }));
+  const words: Words[] = ai ?? picks.map((p) => ({ concept: ruleConcept(p), target: null, benefit: p.tag, pitch: null }));
   return picks.map((p, i) => {
-    const { concept, target } = words[i];
-    const qs = new URLSearchParams({ q: concept, focus: p.s.keyword });
+    const { concept, target, benefit, pitch } = words[i];
+    const d = p.s.demandPct ?? 0;
+    const sp = p.supplyPct;
+    const signalLabel =
+      p.signal === "수요·공급 동반 성장"
+        ? "검색·신고 함께 증가"
+        : p.signal === "수요가 공급보다 빠름"
+          ? (sp ?? 0) < 0
+            ? "검색은 늘고 신고는 줄어듦"
+            : "검색 증가, 신고는 그대로"
+          : "신고 급증, 검색은 주춤";
+    const format = [
+      p.companion ? `${p.s.keyword} + ${p.companion}` : `${p.s.keyword}${p.seg === "single" ? " 단일" : ""}`,
+      p.shape ? SHAPE_WORD[p.shape] ?? p.shape : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    const segSentence =
+      p.seg === "single"
+        ? "늘어난 신고는 주로 이 원료 하나만 넣은 단일형이에요."
+        : p.seg === "complex" && p.companion
+          ? `늘어난 신고는 주로 ${p.companion}을(를) 함께 넣은 복합형이에요.`
+          : "";
+    const tail =
+      p.signal === "수요가 공급보다 빠름" && (sp ?? 0) < 0
+        ? "찾는 사람은 늘었는데 새 제품 신고는 줄어, 빈자리 후보예요."
+        : p.signal === "신고 급증"
+          ? "업계 신고가 먼저 늘고 검색은 따라오지 않아, 고객 반응 확인이 먼저예요."
+          : "";
+    const why = [
+      `'${p.s.keyword}' 검색이 ${d > 0 ? "+" : ""}${d}%, 건강기능식품 신고가 월 ${f1(p.baseAvg)}건에서 ${f1(p.recentAvg)}건으로 ${p.recentAvg >= p.baseAvg ? "늘었어요" : "줄었어요"}.`,
+      segSentence,
+      tail,
+    ]
+      .filter(Boolean)
+      .join(" ");
+    // 분석 입력값: 콘셉트 이름에 대상을 붙여 범위를 정할 수 있게 한다
+    const query = target && !concept.includes(target) ? `${target}을 위한 ${concept}` : concept;
+    const qs = new URLSearchParams({ q: query, focus: p.s.keyword });
     if (p.seg) qs.set("seg", p.seg);
     const basis = [
-      `'${p.s.keyword}' 검색 ${p.s.demandPct! > 0 ? "+" : ""}${p.s.demandPct}%`,
-      `신고 월 ${f1(p.baseAvg)} → ${f1(p.recentAvg)}건${p.supplyPct != null ? ` (${p.supplyPct > 0 ? "+" : ""}${p.supplyPct}%)` : ""}`,
+      `'${p.s.keyword}' 검색 ${d > 0 ? "+" : ""}${d}%`,
+      `신고 월 ${f1(p.baseAvg)} → ${f1(p.recentAvg)}건${sp != null ? ` (${sp > 0 ? "+" : ""}${sp}%)` : ""}`,
       p.seg && p.driver ? `${p.driver} 주도` : null,
     ].filter(Boolean) as string[];
     return {
       keyword: p.s.keyword,
       concept,
       target,
+      benefit,
+      format,
+      pitch,
+      why,
       signal: p.signal,
+      signalLabel,
+      query: query.slice(0, 200),
       basis,
       seg: p.seg,
       href: `/analyze?${qs.toString()}`,
@@ -227,10 +290,10 @@ async function load(): Promise<Suggestion[]> {
 
 /** 자료가 하루 한두 번 바뀌므로 6시간 캐시. 달이 바뀌면 새로 만든다. */
 export function getSuggestions(): Promise<Suggestion[]> {
-  return unstable_cache(load, ["suggestions-v3", currentWindow().to], { revalidate: 21600 })();
+  return unstable_cache(load, ["suggestions-v4", currentWindow().to], { revalidate: 21600 })();
 }
 
 export function suggestionPeriod(): string {
   const w = currentWindow();
-  return `최근 3개월(${w.recentLabel})과 그 전 12개월 비교`;
+  return `최근 3개월(${w.recentLabel})을 그 전 12개월과 비교해`;
 }

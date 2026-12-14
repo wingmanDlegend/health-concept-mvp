@@ -216,7 +216,7 @@ export default function Analyzer({
               items={suggestions}
               period={suggestionPeriod}
               disabled={loading}
-              onPick={(sg) => submit(sg.concept, { focus: sg.keyword, ...(sg.seg ? { seg: sg.seg } : {}) })}
+              onPick={(sg) => submit(sg.query, { focus: sg.keyword, ...(sg.seg ? { seg: sg.seg } : {}) })}
             />
           </div>
         )}
