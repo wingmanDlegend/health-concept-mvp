@@ -207,7 +207,7 @@ function card(p: Product): ProductCard {
 
 /** 원료 이름을 검색어용으로 줄인다: "회화나무열매추출물" → "회화나무" */
 export function shortName(name: string): string {
-  let s = name.replace(/\(.*?\)/g, "");
+  let s = name.replace(/\(.*?\)/g, "").replace(/\s+/g, "");
   for (let i = 0; i < 3; i++) s = s.replace(/(등복합추출물|복합추출물|추출물|농축액|분말|함유유지|열매|주정|건조물|가수분해물|복합물)$/, "");
   return s.trim() || name;
 }
@@ -373,6 +373,7 @@ export async function analyzeIdea(
 
   // 기능성 원문(식약처 표현)과 사용자 표현
   const claimCount = new Map<string, number>();
+  const claimText = new Map<string, string>();
   const tagRes = scope.need.functionTags;
   for (const p of direct) {
     const seen = new Set<string>();
@@ -381,19 +382,21 @@ export async function analyzeIdea(
         .split(/\s*:\s*/)[0]
         .replace(/\s+/g, " ")
         .replace(/^[\s\d.)-]+/, "")
-        .replace(/^\([가-하]\)\s*/, "")
+        .replace(/^\((국문|[가-하])\)\s*/, "")
         .trim();
       if (t.length < 8 || t.length > 70 || !/도움|개선|감소|증진/.test(t)) continue;
       if (tagRes.length && !tagRes.some((tag) => t.includes(tag.split(" ")[0]))) continue;
-      if (seen.has(t)) continue;
-      seen.add(t);
-      claimCount.set(t, (claimCount.get(t) ?? 0) + 1);
+      const key = t.replace(/\s|의/g, "");
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (!claimText.has(key)) claimText.set(key, t);
+      claimCount.set(key, (claimCount.get(key) ?? 0) + 1);
     }
   }
   const officialClaims = [...claimCount.entries()]
     .sort((a, b) => b[1] - a[1])
     .slice(0, 3)
-    .map(([text, n]) => ({ text, n, of: N }));
+    .map(([key, n]) => ({ text: claimText.get(key) ?? key, n, of: N }));
   const phrase = scope.need.userPhrase?.replace(/\s/g, "");
   const userPhraseFound =
     phrase && phrase.length >= 2
@@ -632,10 +635,14 @@ function describe(
 
   // 차별화 후보 (사실)
   const differentiation: string[] = [];
-  for (const [shape, share] of Object.entries(SHAPE_MARKET)) {
-    const f = forms.find((x) => x.name === shape);
-    const k = f?.used.n ?? 0;
-    if (k / n < 0.1 && share >= 0.1) differentiation.push(`${shape} 제형은 이 콘셉트 ${n}개 중 ${k}개뿐이에요 (시장 전체에서는 약 ${Math.round(share * 100)}%).`);
+  // 제형 빈자리: 같은 고객을 겨냥한 직접 경쟁군에서는 흔한데 이 콘셉트에는 드문 제형
+  const directShape = new Map<string, number>();
+  for (const p of direct) directShape.set(p.product_shape ?? "미상", (directShape.get(p.product_shape ?? "미상") ?? 0) + 1);
+  for (const [shape, dn] of directShape) {
+    if (shape === "미상" || !(shape in SHAPE_MARKET)) continue;
+    const k = forms.find((x) => x.name === shape)?.used.n ?? M.filter((p) => p.product_shape === shape).length;
+    if (dn / N >= 0.1 && k / n < 0.05 && N > n)
+      differentiation.push(`${shape} 제형은 직접 경쟁군 ${pctText({ n: dn, of: N })}에서 쓰이지만 이 콘셉트에서는 ${n}개 중 ${k}개뿐이에요.`);
   }
   const marketChar = lifts.filter((x) => x.lift >= 2 && x.inGroup.n >= Math.max(3, N * 0.05) && x.name !== sig);
   for (const x of marketChar.slice(0, 4)) {
