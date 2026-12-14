@@ -13,6 +13,7 @@ const MAX_LEN = 200;
 
 /** 다른 곳(시장 동향 등)에서 이 이벤트를 보내면 해당 컨셉으로 바로 분석한다. */
 export const ANALYZE_EVENT = "analyze-concept";
+const ANALYZED_KEY = "hfood-analyzed";
 
 export default function Analyzer({
   suggestions = [],
@@ -75,6 +76,11 @@ export default function Analyzer({
     // 주소창에는 분석 내용을 남기지 않는다: 새로고침하면 빈 입력 화면으로 돌아간다.
     // 공유는 '링크 복사'가 이 값으로 주소를 만들어 준다.
     shareRef.current = `${window.location.origin}${window.location.pathname}?${qs.toString()}`;
+    try {
+      sessionStorage.setItem(ANALYZED_KEY, "1");
+    } catch {
+      /* 무시 */
+    }
     window.history.replaceState(null, "", window.location.pathname);
     scrollToOutput();
     try {
@@ -107,10 +113,23 @@ export default function Analyzer({
     }
   }, []);
 
-  // 공유 링크(?q=)로 들어오면 바로 분석
+  // 공유 링크(?q=)로 들어오면 바로 분석.
+  // 분석을 본 뒤 새로고침하면 처음 화면으로 보낸다 (분석 결과는 주소에 남기지 않으므로).
   useEffect(() => {
     if (startedRef.current) return;
     startedRef.current = true;
+    let analyzed = false;
+    try {
+      analyzed = sessionStorage.getItem(ANALYZED_KEY) === "1";
+      sessionStorage.removeItem(ANALYZED_KEY);
+    } catch {
+      /* 저장소를 못 쓰는 환경은 그대로 둔다 */
+    }
+    const nav = performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined;
+    if (analyzed && nav?.type === "reload") {
+      window.location.replace("/");
+      return;
+    }
     if (initialQuery.trim()) submit(initialQuery, initialCarried);
   }, [initialQuery, initialCarried, submit]);
 
@@ -130,6 +149,11 @@ export default function Analyzer({
     setCarried(null);
     setConcept("");
     window.history.replaceState(null, "", window.location.pathname);
+    try {
+      sessionStorage.removeItem(ANALYZED_KEY);
+    } catch {
+      /* 무시 */
+    }
     window.scrollTo({ top: 0, behavior: "smooth" });
     setTimeout(() => inputRef.current?.focus(), 300);
   }
