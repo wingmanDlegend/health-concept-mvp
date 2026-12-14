@@ -9,7 +9,7 @@ const cached = unstable_cache(
     if (!out) throw new Error("AI 결과 없음");
     return out;
   },
-  ["plan-v3"],
+  ["plan-v4"],
   { revalidate: 604800 }
 );
 
