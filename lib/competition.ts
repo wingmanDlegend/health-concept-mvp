@@ -413,6 +413,8 @@ export async function analyzeIdea(
         .replace(/\s+/g, " ")
         .replace(/^[\s\d.)-]+/, "")
         .replace(/^\((국문|[가-하])\)\s*/, "")
+        .replace(/\s*\((생리활성기능|기능성)[^)]*\)\s*$/, "")
+        .replace(/[.。\s]+$/, "")
         .trim();
       if (t.length < 8 || t.length > 70 || !/도움|개선|감소|증진/.test(t)) continue;
       if (tagRes.length && !tagRes.some((tag) => tag.split(" ").every((w) => t.includes(w)))) continue;
