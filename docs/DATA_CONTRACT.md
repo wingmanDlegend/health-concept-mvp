@@ -68,6 +68,15 @@
 - `refresh_health_food_monthly()`(매일): 같은 기준의 건강기능식품 월간 신고 수 → `health_food_monthly`.
 - 화면용 요약 뷰: `ingredient_signals`(최근 3개월 vs 그 전 12개월).
 
+### 4-4. 첫 화면용 미리 계산 (2026-12-23)
+
+첫 화면이 조회 30여 개를 동시에 보내 3초 제한에 걸리던 문제를 없애려고, 결과를 미리 만들어 둔다.
+
+- pg_cron `home-precompute`(10분마다) → `refresh_home_if_stale()`: `health_foods`의 마지막 수집 시각이나 관심 원료 목록이 바뀌었을 때만 다시 만든다(약 10초). 하루가 지나도 다시 만든다.
+- `home_snapshots`(key='trends'): 데이터 버전과 최근 20개월 신고 묶음. 머리글의 자료 기준도 여기서 읽는다.
+- `ingredient_products`: 관심 원료별 제품 목록. `products_with_keywords(원료 배열, 시작일)`이 한 번에 돌려준다.
+- 두 테이블 모두 RLS + 읽기 전용. 새로고침 함수는 `anon`이 실행할 수 없다.
+
 ## 5. 보안 (2026-12-11 적용)
 
 `health_foods`에 RLS를 켜고 읽기 전용 정책을 걸었다. `anon` 키로는 읽기만 되고, 추가·수정·삭제는 막힌다(확인 완료). 수집기는 반드시 `service_role` 키로 써야 한다. `service_role`은 RLS를 우회하므로 별도 쓰기 정책은 필요 없다.
@@ -79,7 +88,7 @@ CREATE POLICY "public read" ON public.health_foods FOR SELECT USING (true);
 
 ## 6. 분석기 쪽 반영 시점
 
-메인 페이지는 열릴 때마다 데이터 버전(행 수·마지막 수집 시각·최근 신고일)을 확인하고, 바뀌었을 때만 동향을 다시 집계한다. 수요·공급 신호와 개별인정 원료 목록은 1시간 캐시. 덜 채워진 달은 자동으로 "집계 중"으로 빠진다.
+메인 페이지는 열릴 때마다 `home_snapshots`의 데이터 버전(행 수·마지막 수집 시각·최근 신고일)을 확인하고(수집 후 최대 10분 정도 늦게 반영), 바뀌었을 때만 동향을 다시 집계한다. 수요·공급 신호와 개별인정 원료 목록은 1시간 캐시. 덜 채워진 달은 자동으로 "집계 중"으로 빠진다.
 
 새로 만든 공개 읽기 테이블(`ingredient_watchlist`, `demand_trends`, `general_food_monthly`, `health_food_monthly`, `mfds_reference`, `recognition_usage`)은 모두 RLS + 읽기 전용 정책. `mfds_i0030`, `mfds_api_state`, `mfds_api_runs`, 백업 테이블은 정책 없음(서버 전용).
 
@@ -98,7 +107,7 @@ CREATE POLICY "public read" ON public.health_foods FOR SELECT USING (true);
 7. **AI 서술** (`/api/narrative`, `/api/plan`): 위 사실만 넘기고, 도구 호출 형식으로 받는다. 화면에서 "AI 제안"으로 구분한다.
 
 ### 5-2. 시장 동향 "이번 달 살펴볼 변화"
-`ingredient_signals`에서 신고가 25% 이상 늘거나 20% 이상 준 관심 원료 후보를 고른 뒤, `products_with_keyword`로 실제 제품을 다시 세어 같은 방향으로 확인된 것만 쓴다(증가 2 + 감소 1, 없으면 증가 3). 단일형·복합형과 제형으로 나눠 변화를 이끈 제품군을 찾고, 다음 질문을 규칙으로 만든다. 단일형이 이끌고 복합형이 늘지 않았으면 보조 성분 추가를 권하지 않는다. `/trend/[원료]`는 기간·비교 기준·제품군 조건을 주소에 유지한다.
+`ingredient_signals`에서 신고가 25% 이상 늘거나 20% 이상 준 관심 원료 후보를 고른 뒤, `products_with_keywords`로 실제 제품을 다시 세어 같은 방향으로 확인된 것만 쓴다(증가 2 + 감소 1, 없으면 증가 3). 단일형·복합형과 제형으로 나눠 변화를 이끈 제품군을 찾고, 다음 질문을 규칙으로 만든다. 단일형이 이끌고 복합형이 늘지 않았으면 보조 성분 추가를 권하지 않는다. `/trend/[원료]`는 기간·비교 기준·제품군 조건을 주소에 유지한다.
 
 ### 5-3. 아직 없는 자료와 바뀌는 결정
 | 넣을 자료 | 바뀌는 결정 |

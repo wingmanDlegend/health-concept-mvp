@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { unstable_cache } from "next/cache";
 import { getSignals, type Signal } from "./market";
-import { currentWindow, productsFor, segmentize } from "./changes";
+import { currentWindow, productsForMany, segmentize, type Row } from "./changes";
 import { canonicalIngredient } from "./ingredient-names";
 
 /**
@@ -55,9 +55,9 @@ type Pick = {
   tag: string | null;
 };
 
-async function detail(s: Signal): Promise<Pick | null> {
+function detail(s: Signal, products: Row[]): Pick | null {
   const w = currentWindow();
-  const rows = (await productsFor(s.keyword, w.baseFrom)).filter((r) => r.api_listed !== false);
+  const rows = products.filter((r) => r.api_listed !== false);
   if (rows.length < 3) return null;
   const seg = segmentize(rows, w, s.keyword);
   const t = seg.total;
@@ -225,7 +225,9 @@ async function load(): Promise<Suggestion[]> {
     .filter((s) => s.hfRecent >= 1 || (s.hfPct ?? 0) < 0)
     .slice(0, 16);
   const order: Record<Suggestion["signal"], number> = { "수요·공급 동반 성장": 0, "수요가 공급보다 빠름": 1, "신고 급증": 2 };
-  const picks = (await Promise.all(candidates.map((s) => detail(s).catch(() => null))))
+  const products = await productsForMany(candidates.map((s) => s.keyword), currentWindow().baseFrom);
+  const picks = candidates
+    .map((s) => detail(s, products[s.keyword] ?? []))
     .filter((p): p is Pick => !!p)
     .sort((a, b) => order[a.signal] - order[b.signal] || (b.s.demandPct ?? 0) - (a.s.demandPct ?? 0))
     .slice(0, 4);
@@ -299,7 +301,7 @@ async function load(): Promise<Suggestion[]> {
 
 /** 자료가 하루 한두 번 바뀌므로 6시간 캐시. 달이 바뀌면 새로 만든다. */
 export function getSuggestions(): Promise<Suggestion[]> {
-  return unstable_cache(load, ["suggestions-v7", currentWindow().to], { revalidate: 21600 })();
+  return unstable_cache(load, ["suggestions-v8", currentWindow().to], { revalidate: 21600 })();
 }
 
 export function suggestionPeriod(): string {

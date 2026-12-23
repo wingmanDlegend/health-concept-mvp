@@ -5,7 +5,7 @@ import { parseDosages } from "../supabase/functions/mfds-collector/parse";
 /**
  * 메인 화면용 시장 동향 집계.
  *
- * DB 를 바꾸지 않고(읽기만) health_foods 를 직접 읽어 서버에서 집계한다.
+ * 정기 작업이 home_snapshots 에 묶어 둔 최근 20개월 신고를 읽어 서버에서 집계한다(DB 는 읽기만).
  * 페이지는 요청마다 데이터 버전만 확인하고, 집계 결과는 버전별로 캐시한다.
  *
  * 기준:
@@ -62,10 +62,6 @@ export type Trends = {
   latest: RecentProduct[];
 };
 
-const PAGE = 1000;
-const SELECT =
-  "id,product_name,manufacturer,registered_at,functionality,functional_ingredients,quality_standards";
-
 export type DataVersion = {
   total: number; // health_foods 전체 행 수
   collectedAt: string | null; // 마지막 수집 시각
@@ -73,8 +69,7 @@ export type DataVersion = {
 };
 
 /**
- * DB 의 "현재 버전"을 가볍게 읽는다 (쿼리 3개, 수십 ms, 모두 인덱스로 처리).
- * 메인 페이지는 요청마다 이것만 확인하고, 버전이 바뀌었을 때만 무거운 집계를 다시 한다.
+ * DB 의 "현재 버전"을 읽는다. 정기 작업(refresh_home_if_stale)이 미리 저장해 둔 한 줄만 읽는다.
  * DB 가 잠깐 느려 시간 초과가 나는 경우가 있어 한 번 더 시도한다.
  */
 export async function getDataVersion(): Promise<DataVersion | null> {
@@ -90,28 +85,9 @@ export async function getDataVersion(): Promise<DataVersion | null> {
 }
 
 async function readDataVersion(): Promise<DataVersion> {
-  const [cnt, col, top] = await Promise.all([
-    supabase.from("health_foods").select("id", { count: "exact", head: true }),
-    supabase
-      .from("health_foods")
-      .select("collected_at")
-      .order("collected_at", { ascending: false, nullsFirst: false })
-      .limit(1),
-    supabase
-      .from("health_foods")
-      .select("registered_at")
-      .not("registered_at", "is", null)
-      .order("registered_at", { ascending: false })
-      .limit(1),
-  ]);
-  if (cnt.error) throw cnt.error;
-  if (col.error) throw col.error;
-  if (top.error || !top.data?.[0]?.registered_at) throw top.error ?? new Error("no data");
-  return {
-    total: cnt.count ?? 0,
-    collectedAt: col.data?.[0]?.collected_at ?? null,
-    dataThrough: top.data[0].registered_at,
-  };
+  const { data, error } = await supabase.from("home_snapshots").select("version").eq("key", "trends").single();
+  if (error) throw error;
+  return data.version as DataVersion;
 }
 
 /** HEAD 요청 오류는 message 가 비어 있어 로그만 봐서는 원인을 알 수 없다. 코드·상태를 같이 남긴다. */
@@ -127,8 +103,8 @@ function describe(err: unknown) {
 export async function getTrends(v: DataVersion): Promise<Trends | null> {
   try {
     const cached = unstable_cache(
-      () => computeTrends(v),
-      ["trends-v5", String(v.total), v.collectedAt ?? "-", v.dataThrough],
+      () => computeTrends(),
+      ["trends-v6", String(v.total), v.collectedAt ?? "-", v.dataThrough],
       { revalidate: 86400 }
     );
     return await cached();
@@ -145,11 +121,11 @@ export async function getTrends(v: DataVersion): Promise<Trends | null> {
  */
 const lastGoodTrends = unstable_cache(
   async () => {
-    const v = await readDataVersion();
-    return { version: v, trends: await computeTrends(v) };
+    const version = await readDataVersion();
+    return { version, trends: await computeTrends() };
   },
-  ["trends-last-good-v1"],
-  { revalidate: 3600 }
+  ["trends-last-good-v2"],
+  { revalidate: 21600 }
 );
 
 let lastGoodInMemory: { version: DataVersion; trends: Trends } | null = null;
@@ -179,37 +155,16 @@ export async function getTrendsForPage(): Promise<TrendsResult> {
     return { ...fb, stale: true };
   } catch (err) {
     console.error("[trends] fallback failed:", describe(err));
-    return { version: null, trends: null, stale: false };
+    return { version, trends: null, stale: false };
   }
 }
 
-async function computeTrends(v: DataVersion): Promise<Trends> {
-  // 최근 20개월치만 읽는다 (최근 3 + 비교 12 + 미완결 여유분)
-  const from = addMonths(monthStart(v.dataThrough), -20);
-  const { count, error: e2 } = await supabase
-    .from("health_foods")
-    .select("id", { count: "exact", head: true })
-    .gte("registered_at", from);
-  if (e2 || count == null) throw e2 ?? new Error("count failed");
-
-  const pages = Math.ceil(count / PAGE);
-  const chunks = await Promise.all(
-    Array.from({ length: pages }, (_, i) =>
-      supabase
-        .from("health_foods")
-        .select(SELECT)
-        .gte("registered_at", from)
-        .order("id", { ascending: true })
-        .range(i * PAGE, i * PAGE + PAGE - 1)
-    )
-  );
-  const rows: Row[] = [];
-  for (const c of chunks) {
-    if (c.error) throw c.error;
-    rows.push(...((c.data ?? []) as Row[]));
-  }
-  const domestic = rows.filter((r) => !isExportOnly(r.product_name));
-
+/** 최근 20개월치 신고를 미리 묶어 둔 한 줄로 읽어 집계한다 (예전에는 1,000건씩 12번 나눠 동시에 읽어 시간 초과가 났다) */
+async function computeTrends(): Promise<Trends> {
+  const { data, error } = await supabase.from("home_snapshots").select("version,payload").eq("key", "trends").single();
+  if (error) throw error;
+  const v = data.version as DataVersion;
+  const domestic = (data.payload as Row[]).filter((r) => !isExportOnly(r.product_name));
   return aggregate(domestic, v.dataThrough, v.collectedAt);
 }
 
@@ -473,16 +428,6 @@ function normalizeMaker(raw: string | null): string {
 
 function isExportOnly(name: string | null): boolean {
   return !!name && /수출/.test(name);
-}
-
-function monthStart(date: string): string {
-  return `${date.slice(0, 7)}-01`;
-}
-
-function addMonths(ymd: string, n: number): string {
-  const [y, m] = ymd.split("-").map(Number);
-  const d = new Date(Date.UTC(y, m - 1 + n, 1));
-  return d.toISOString().slice(0, 10);
 }
 
 function periodLabel(keys: string[]): string {

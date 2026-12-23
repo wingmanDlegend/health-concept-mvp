@@ -50,7 +50,7 @@ export function currentWindow(): Window {
   };
 }
 
-type Row = {
+export type Row = {
   id: number;
   product_name: string;
   manufacturer: string | null;
@@ -62,10 +62,16 @@ type Row = {
   recognition_nos: string[] | null;
 };
 
-export async function productsFor(keyword: string, from: string): Promise<Row[]> {
-  const { data, error } = await supabase.rpc("products_with_keyword", { p_keyword: keyword, p_from: from });
+/** 여러 원료의 제품 목록을 조회 한 번으로 읽는다 (미리 계산한 ingredient_products 사용) */
+export async function productsForMany(keywords: string[], from: string): Promise<Record<string, Row[]>> {
+  if (keywords.length === 0) return {};
+  const { data, error } = await supabase.rpc("products_with_keywords", { p_keywords: keywords, p_from: from });
   if (error) throw error;
-  return (data ?? []) as Row[];
+  return (data ?? {}) as Record<string, Row[]>;
+}
+
+export async function productsFor(keyword: string, from: string): Promise<Row[]> {
+  return (await productsForMany([keyword], from))[keyword] ?? [];
 }
 
 export function segmentize(rows: Row[], w: Window, keyword: string) {
@@ -148,8 +154,11 @@ async function loadChanges(): Promise<Change[]> {
   const downs = rows.filter((r) => r.delta < 0 && (r.pct ?? 0) <= -20).sort((a, b) => a.delta - b.delta);
 
   // 후보를 실제 제품 목록으로 다시 세어, 같은 방향·크기로 확인된 것만 고른다
-  const build = async (p: (typeof rows)[number]): Promise<Change | null> => {
-    const products = (await productsFor(p.keyword, w.baseFrom)).filter((r) => r.api_listed !== false && !/수출/.test(r.product_name));
+  const upTop = ups.slice(0, 5);
+  const downTop = downs.slice(0, 3);
+  const byKeyword = await productsForMany([...upTop, ...downTop].map((p) => p.keyword), w.baseFrom);
+  const build = (p: (typeof rows)[number]): Change | null => {
+    const products = (byKeyword[p.keyword] ?? []).filter((r) => r.api_listed !== false && !/수출/.test(r.product_name));
     const seg = segmentize(products, w, p.keyword);
     const pct = seg.total.baseAvg >= 1 ? Math.round((seg.total.recentAvg / seg.total.baseAvg - 1) * 100) : null;
     const base: Omit<Change, "question" | "href"> = {
@@ -174,11 +183,11 @@ async function loadChanges(): Promise<Change[]> {
   };
   const upOk = (c: Change | null) => !!c && c.delta >= 1 && (c.pct == null || c.pct >= 25);
   const downOk = (c: Change | null) => !!c && c.delta <= -1 && c.pct != null && c.pct <= -20;
-  const upC = (await Promise.all(ups.slice(0, 5).map(build))).filter(upOk) as Change[];
-  const downC = (await Promise.all(downs.slice(0, 3).map(build))).filter(downOk) as Change[];
+  const upC = upTop.map(build).filter(upOk) as Change[];
+  const downC = downTop.map(build).filter(downOk) as Change[];
   const out = [...upC.slice(0, downC.length ? 2 : 3), ...downC.slice(0, 1)];
   if (out.length < 3) out.push(...upC.slice(out.filter((c) => c.delta > 0).length, out.filter((c) => c.delta > 0).length + 3 - out.length));
   return out;
 }
 
-export const getChanges = unstable_cache(loadChanges, ["changes-v2"], { revalidate: 3600 });
+export const getChanges = unstable_cache(loadChanges, ["changes-v3"], { revalidate: 3600 });
