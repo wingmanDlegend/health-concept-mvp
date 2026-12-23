@@ -132,7 +132,7 @@ export type Analysis = {
   marketLast12: number | null; // 최근 12개월 전체 건기식 신고 수 (식약처 목록 등재)
   period: { from: string | null; latestMonth: string };
   counts: {
-    searchResults: number; // 탐색어까지 넓게 걸린 제품 수
+    searchResults: number | null; // 탐색어까지 넓게 걸린 제품 수 (세지 못하면 null → 화면에서 숨김)
     retrieved: number; // 경쟁군 후보로 불러온 수
     direct: number; // 직접 경쟁군
     sample: number; // 원료 분석 표본 (= 직접 경쟁군, 상한 적용 시 최근 순)
@@ -247,38 +247,30 @@ export function shortName(name: string): string {
 
 /* ───────── 1. 경쟁군 후보 불러오기 ───────── */
 
-async function fetchPaged(build: (from: number, to: number) => any, cap: number): Promise<Product[]> {
-  const out: Product[] = [];
-  for (let from = 0; from < cap; from += 1000) {
-    const { data, error } = await build(from, Math.min(from + 999, cap - 1));
-    if (error) throw error;
-    out.push(...(data ?? []));
-    if (!data || data.length < 1000) break;
-  }
-  return out;
-}
-
 const esc = (s: string) => s.replace(/[%,()]/g, " ").trim();
 
 async function retrieve(scope: Scope, fromDate: string | null): Promise<Product[]> {
-  const ors: string[] = [];
+  const text: string[] = []; // 제품명·기능성 글에서 찾을 말
+  const func: string[] = []; // 기능성 분류에서 찾을 말
   if (scope.ingredientFocus.length > 0) {
     for (const f of scope.ingredientFocus) {
       const k = esc(shortName(f));
-      if (k.length >= 2) ors.push(`search_text.ilike.%${k}%`);
+      if (k.length >= 2) text.push(k);
     }
   } else {
-    for (const t of scope.need.functionTags) ors.push(`functionality.ilike.%${esc(t)}%`);
-    for (const t of scope.definingTerms) if (esc(t).length >= 3) ors.push(`search_text.ilike.%${esc(t)}%`);
+    for (const t of scope.need.functionTags) if (esc(t)) func.push(esc(t));
+    for (const t of scope.definingTerms) if (esc(t).length >= 3) text.push(esc(t));
   }
-  if (ors.length === 0) return [];
-  // 1단계: 가벼운 id 목록만 최근 순으로 (무거운 글 컬럼을 정렬에 끌고 가지 않게)
-  const idRows = await fetchPaged((from, to) => {
-    let q = supabase.from("health_foods").select("id").or(ors.join(","));
-    if (fromDate) q = q.gte("registered_at", fromDate);
-    return q.order("registered_at", { ascending: false, nullsFirst: false }).range(from, to);
-  }, MAX_RETRIEVE);
-  const ids = (idRows as unknown as { id: number }[]).map((r) => r.id);
+  if (text.length + func.length === 0) return [];
+  // 1단계: 검색 전용 작은 표에서 id 목록만 최근 순으로 (health_foods 를 직접 훑으면 3초 제한에 걸린다)
+  const { data: idData, error: idError } = await supabase.rpc("search_product_ids", {
+    p_text: text,
+    p_func: func,
+    p_from: fromDate,
+    p_limit: MAX_RETRIEVE,
+  });
+  if (idError) throw idError;
+  const ids = (idData ?? []) as number[];
   // 2단계: 상세는 id로 나눠 가져온다
   const chunks: number[][] = [];
   for (let i = 0; i < ids.length; i += 250) chunks.push(ids.slice(i, i + 250));
@@ -296,15 +288,13 @@ async function retrieve(scope: Scope, fromDate: string | null): Promise<Product[
 async function countSearchResults(scope: Scope): Promise<number> {
   const terms = [...scope.need.functionTags, ...scope.definingTerms, ...scope.ingredientFocus, ...scope.exploreKeywords]
     .map((t) => esc(shortName(t)))
-    // 두 글자 이하 낱말은 색인을 쓰지 못해 전체를 훑게 되므로 넓은 검색 수에서 뺀다
+    // 두 글자 이하 낱말은 너무 넓게 걸리므로 넓은 검색 수에서 뺀다
     .filter((t) => t.length >= 3)
     .slice(0, 10);
   if (terms.length === 0) return 0;
-  const { count } = await supabase
-    .from("health_foods")
-    .select("id", { count: "exact", head: true })
-    .or(terms.map((t) => `search_text.ilike.%${t}%`).join(","));
-  return count ?? 0;
+  const { data, error } = await supabase.rpc("count_products_matching", { p_text: terms });
+  if (error) throw error;
+  return (data as number | null) ?? 0;
 }
 
 /* ───────── 2. 직접 경쟁군 판정 ───────── */
@@ -347,7 +337,7 @@ export async function analyzeIdea(
 ): Promise<Analysis> {
   const [retrieved, searchResults, baseline, standards, marketLast12] = await Promise.all([
     retrieve(scope, opts.fromDate ?? null),
-    countSearchResults(scope).catch(() => 0),
+    countSearchResults(scope).catch((e) => (console.error("[analyze] 넓은 검색 수 실패", e), null)),
     getBaseline(),
     getStandards().catch(() => ({} as Record<string, Standard>)),
     getMarketLast12().catch(() => null),
@@ -495,8 +485,8 @@ export async function analyzeIdea(
     marketLast12,
     period: { from: opts.fromDate ?? null, latestMonth },
     counts: {
-      // 넓은 검색 수를 세지 못했거나(시간 초과) 더 작게 나오면 불러온 후보 수를 쓴다
-      searchResults: Math.max(searchResults, retrieved.length),
+      // 후보 수보다 작게 나오면(두 글자 이하 낱말을 뺀 탓) 후보 수를 쓴다. 세지 못하면 틀린 수 대신 비워 둔다
+      searchResults: searchResults == null ? null : Math.max(searchResults, retrieved.length),
       retrieved: retrieved.length - notMember,
       direct: N,
       sample: N,

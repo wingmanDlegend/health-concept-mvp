@@ -256,12 +256,16 @@ export default function ConceptResult({
 
         <div className="border-t border-rule px-4 py-4 sm:px-5">
           <ol className="num flex flex-wrap items-baseline gap-x-2 gap-y-1 text-[15px]">
-            <li>
-              넓은 검색 결과 <b>{fmt(counts.searchResults)}개</b>
-            </li>
-            <li aria-hidden="true" className="text-muted">
-              →
-            </li>
+            {counts.searchResults != null && (
+              <>
+                <li>
+                  넓은 검색 결과 <b>{fmt(counts.searchResults)}개</b>
+                </li>
+                <li aria-hidden="true" className="text-muted">
+                  →
+                </li>
+              </>
+            )}
             <li>
               직접 경쟁군 <b>{fmt(counts.direct)}개</b>
             </li>

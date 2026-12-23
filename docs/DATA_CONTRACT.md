@@ -75,7 +75,8 @@
 - pg_cron `home-precompute`(10분마다) → `refresh_home_if_stale()`: `health_foods`의 마지막 수집 시각이나 관심 원료 목록이 바뀌었을 때만 다시 만든다(약 10초). 하루가 지나도 다시 만든다.
 - `home_snapshots`(key='trends'): 데이터 버전과 최근 20개월 신고 묶음. 머리글의 자료 기준도 여기서 읽는다.
 - `ingredient_products`: 관심 원료별 제품 목록. `products_with_keywords(원료 배열, 시작일)`이 한 번에 돌려준다.
-- 두 테이블 모두 RLS + 읽기 전용. 새로고침 함수는 `anon`이 실행할 수 없다.
+- `health_food_search`: 분석 화면 제품 검색 전용 작은 표(소문자 글·기능성 분류). 같은 정기 작업이 바뀐 행만 고친다. `search_product_ids()`와 `count_products_matching()`이 쓴다.
+- 세 테이블 모두 RLS + 읽기 전용. 새로고침 함수는 `anon`이 실행할 수 없다.
 
 ## 5. 보안 (2026-12-11 적용)
 
